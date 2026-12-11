@@ -1,0 +1,117 @@
+#include "memtest.h"
+
+/* Host tests override these to inject faults. */
+#ifndef MT_RD
+#define MT_RD(d, i) ((d)->base[(i) * (d)->stride])
+#define MT_WR(d, i, v) ((d)->base[(i) * (d)->stride] = (v))
+#endif
+
+#define TICK_CELLS 64
+
+enum { SRC_BG, SRC_ADDR, SRC_RAND };
+
+void mt_init(mt_dev *d, volatile uint8_t *base, uint32_t size, uint32_t stride, void (*tick)(mt_dev *))
+{
+    uint32_t i;
+    d->base = base;
+    d->size = size;
+    d->stride = stride;
+    d->cell_size = size / MT_CELLS;
+    d->errors = 0;
+    d->bad_cells = 0;
+    for (i = 0; i < MT_CELLS; i++)
+        d->bad[i] = 0;
+    d->name = "";
+    d->step = 0;
+    d->steps = 0;
+    d->pos = 0;
+    d->tick = tick;
+}
+
+/* Value "0" of a data source at byte i; value "1" is its inverse. */
+static uint8_t gen(int src, uint8_t bg, uint32_t i)
+{
+    uint32_t h;
+    switch (src)
+    {
+    case SRC_ADDR:
+        /* every address bit toggles a distinct data bit: catches stuck/shorted address lines and aliasing */
+        return (uint8_t)(i ^ (i >> 8) ^ (i >> 16));
+    case SRC_RAND:
+        h = i * 2654435761u;
+        h ^= h >> 15;
+        h *= 0x2c1b3c6du;
+        h ^= h >> 12;
+        return (uint8_t)h;
+    default:
+        return bg;
+    }
+}
+
+/* One march element: walk the device up or down, applying ops ("w0", "r0w1", ...) to each byte. */
+static void sweep(mt_dev *d, int down, int src, uint8_t bg, const char *ops)
+{
+    uint32_t n, i, tick_mask = d->cell_size * TICK_CELLS - 1;
+    const char *op;
+
+    d->step++;
+    for (n = 0; n < d->size; n++)
+    {
+        i = down ? d->size - 1 - n : n;
+        if ((n & tick_mask) == 0 && d->tick)
+        {
+            d->pos = i;
+            d->tick(d);
+        }
+        for (op = ops; op[0]; op += 2)
+        {
+            uint8_t v = gen(src, bg, i) ^ (op[1] == '1' ? 0xFF : 0x00);
+            if (op[0] == 'w')
+                MT_WR(d, i, v);
+            else if ((uint8_t)MT_RD(d, i) != v)
+            {
+                uint32_t c = i / d->cell_size;
+                d->errors++;
+                if (!d->bad[c])
+                {
+                    d->bad[c] = 1;
+                    d->bad_cells++;
+                }
+            }
+        }
+    }
+}
+
+/* write all, verify + write inverse, verify inverse */
+static void fill_verify(mt_dev *d, const char *name, int src)
+{
+    d->name = name;
+    sweep(d, 0, src, 0, "w0");
+    sweep(d, 0, src, 0, "r0w1");
+    sweep(d, 0, src, 0, "r1");
+}
+
+/* March C-: stuck-at, transition and coupling faults */
+static void march_c(mt_dev *d, const char *name, uint8_t bg)
+{
+    d->name = name;
+    sweep(d, 0, SRC_BG, bg, "w0");
+    sweep(d, 0, SRC_BG, bg, "r0w1");
+    sweep(d, 0, SRC_BG, bg, "r1w0");
+    sweep(d, 1, SRC_BG, bg, "r0w1");
+    sweep(d, 1, SRC_BG, bg, "r1w0");
+    sweep(d, 0, SRC_BG, bg, "r0");
+}
+
+void mt_run(mt_dev *d)
+{
+    d->step = 0;
+    d->steps = 3 + 4 * 6 + 3;
+    fill_verify(d, "Address  ", SRC_ADDR);
+    /* backgrounds and their inverses exercise every bit against its neighbours in the byte */
+    march_c(d, "March 00 ", 0x00);
+    march_c(d, "March 55 ", 0x55);
+    march_c(d, "March 33 ", 0x33);
+    march_c(d, "March 0F ", 0x0F);
+    fill_verify(d, "Random   ", SRC_RAND);
+}

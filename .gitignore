@@ -66,3 +66,9 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# Saturn build outputs
+BuildDrop/
+cd/
+imgui.ini
+tests/host_test
