@@ -33,7 +33,7 @@ namespace Ui
         y++;
         if (status == StoreResult::Ok)
         {
-            snprintf(line, sizeof line, "Blocks  %u free of %u, %u bytes each", (unsigned)stats.freeBlocks,
+            snprintf(line, sizeof line, "Blocks  %u/%u free, %u B each", (unsigned)stats.freeBlocks,
                      (unsigned)stats.totalBlocks, (unsigned)stats.blockSize);
             SRL::Debug::Print(2, y++, line);
             int total = dev.store->list("", saves, 10);

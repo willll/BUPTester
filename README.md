@@ -2,9 +2,15 @@
 
 A memtest-style checker for Sega Saturn backup memory. It tests the **internal backup RAM** and **backup cartridges**: SRAM cartridges (4, 8, 16 and 32 Mbit) and the flash-based Sega Power Memory. It shows a map of good and bad zones, then reformats the device so games can use it again, and keeps games away from the bad zones it found.
 
+It is also a two-panel save manager: copy, move and delete saves between the internal memory and the cartridge, find saves whose blocks are damaged, recover the intact version of a damaged save and delete what can't be saved.
+
 The BIOS backup library (BUP) works at the save-file level, so it can't tell you which bytes of the chip are bad. BUPTester accesses the memory directly. It uses BUP for the final format and for the bad-block placeholders, so the result is laid out exactly the way games expect.
 
-> **Warning: the test is destructive.** It erases every save on the device you pick. Copy any saves you want to keep to another device first, for example with the BIOS memory manager.
+> **Warning: the test is destructive.** It erases every save on the device you pick. Copy any saves you want to keep to the other device first, with BUPTester's own copy (B) or the BIOS memory manager.
+
+![The save manager: internal memory on the left, cartridge on the right](images/commander.png)
+
+*Screenshots are taken in Mednafen. The damaged saves shown on the diagnose screens were planted for the illustration.*
 
 ## Building
 
@@ -33,7 +39,7 @@ The build writes these files to `BuildDrop/`:
 Two native test programs check the code that doesn't need a Saturn:
 
 - `host_test` runs the memory test patterns (`src/memtest.c`) against simulated memory with injected faults (a stuck bit, coupling between two cells, a dead address line), for both the RAM and the flash test, and checks that exactly the right cells are flagged.
-- `logic_test` runs the save logic against a fake backup device that behaves like the BIOS: copy, move, the replace prompt, duplicate names, dates, and bad-block placeholders on each device type (including that a format keeps them). It also runs the raw reader on a memory image with a ghost entry, identical copies and broken block lists: recovery, the cleanup recommendation, and that removing an entry changes only its first byte.
+- `logic_test` runs the save logic against a fake backup device that behaves like the BIOS: copy, move, the replace prompt, duplicate names, dates, and bad-block placeholders on each device type (including that a format keeps them). It also runs the raw reader on a memory image with a ghost entry, identical copies and broken block lists: recovery, the cleanup and repair choices, and that removing an entry changes only its first byte. It also checks that sorting by name keeps same-name entries in device order.
 
 ```sh
 make -C tests
@@ -50,7 +56,7 @@ make -C tests
 | `src/raw_backup.*` | Reading the save format directly from the device's bytes: entries, block chains, duplicates, recovery |
 | `src/memtest.*` | Memory test patterns and the bad-cell map (plain C) |
 | `src/device.*` | Detection of the internal memory and the cartridge (ID byte, flash chip) |
-| `src/ui/` | Screens: the save manager (`commander`), check and format (`maintenance`), `duplicates`, `details`, shared text helpers |
+| `src/ui/` | Screens: the save manager (`commander`), check and format (`maintenance`), diagnose, inspect and duplicate cleanup (`duplicates`), `details`, shared text helpers with the katakana glyphs |
 | `src/main.cxx` | Wires the BIOS-backed stores to the detected devices and starts the save manager |
 
 The code is documented with Doxygen comments. Run `doxygen` in the project folder to generate the HTML documentation in `docs/html/`.
@@ -87,7 +93,7 @@ The main screen is a two-panel save manager, in the style of Norton Commander: t
 | C | Move them: copy, verify the copy, then delete the original |
 | Y | Delete them |
 | X | Device details |
-| START | Device menu: check memory, format, details |
+| START | Device menu: inspect the save under the cursor, diagnose and fix, check memory, format, clean up duplicates, details |
 
 Copy, move and delete ask for confirmation (A yes, B no). If a save with the same name already exists on the other device, you're asked whether to replace it (C replaces all). Every copy is read back with the BIOS verify function, and a move only deletes the original once the copy has been verified. A save larger than 32 KB can't be copied: the internal memory couldn't hold it anyway.
 
@@ -118,6 +124,8 @@ Copy what you can to the other device before cleaning up.
 
 ### Device menu (START)
 
+![The device menu](images/menu.png)
+
 - **Check memory** runs the destructive memory test, then formats the device and reserves its bad blocks (see below).
 - **Format** erases all saves but **keeps the `BAD_BLK` placeholders**: it reads them before formatting and recreates them on the same blocks.
 - **Diagnose saves** checks every save on the device and lists them, problems in red. It changes nothing. For each entry it shows:
@@ -127,13 +135,20 @@ Copy what you can to the other device before cleaning up.
 
   The BIOS can read a save as `ok` whose block list is broken, so the chain state matters too. The second line compares the blocks the BIOS counts as used with the blocks of the saves it lists; when they differ, some saves' blocks look free to the BIOS and a new save could overwrite them. A on a line opens Inspect for that save.
 
+  ![Diagnose saves: an old copy of RPG_DATA_01 the BIOS can't read, a broken block list, duplicate entries](images/diagnose.png)
+
   **C = fix** lists the entries with a problem and what it proposes for each:
   - `keep, intact`: the name's intact entry. The entries before it are deleted, so the BIOS reads this one again (recovered).
   - `delete`: a damaged entry with no intact copy, or a redundant copy.
   - `keep`: left alone, e.g. a save the BIOS refuses but whose chain looks intact.
 
+  ![The fix screen: the intact RPG_DATA_01 is kept, the broken entries and the redundant copy are deleted](images/fix.png)
+
+
   A toggles an entry, C applies after a confirmation, and the page checks the device again. Deleting clears the entry's "in use" bit, exactly like the BIOS delete, so blocks it shares with other saves stay theirs. On flash cartridges only the first entry of a name can be deleted (through the BIOS). Copy anything you want to keep to the other device first: a save the BIOS still reads may be worth trying in its game even when its chain is broken.
 - **Inspect** *save* (first item, for the save under the cursor) shows the BIOS read result and, for each entry with that name, its block chain: how many blocks its size needs and how many were found, what breaks the chain, and which other save shares its blocks. It changes nothing.
+
+  ![Inspect: the first entry is an old copy with a broken chain, the second one is intact](images/inspect.png)
 - **Clean up duplicates** resolves saves listed more than once (see above). Not shown for flash cartridges.
 - **Device details** is the same page as X.
 - **Size** appears only for a cartridge with an unknown ID: choose its size with Left/Right before checking it.
@@ -141,6 +156,8 @@ Copy what you can to the other device before cleaning up.
 Both **Check memory** and **Format** show a warning naming the device. Hold **A + C** to go ahead, or press **B** to go back.
 
 ### Checking memory
+
+![A finished memory test of the internal memory](images/check.png)
 
 1. **Wait for the test.** The top lines show the current pattern, progress, and the error count. The map below has 512 cells, and each cell covers 1/512 of the device:
 
@@ -161,6 +178,8 @@ To keep your saves, copy them to the other device first, check the memory, then 
 The internal memory test takes a few seconds. A 4 Mbit SRAM cartridge takes about two minutes, and larger cartridges take proportionally longer. The flash test makes 4 programming passes of about 20 to 40 seconds each.
 
 ### Device details (X)
+
+![Device details of a 512 KB SRAM cartridge](images/details.png)
 
 **X** shows what the hardware and the BIOS report for the device of the active panel, and **B** goes back:
 
@@ -204,3 +223,4 @@ The tester reads the cartridge ID byte at `0x24FFFFFF` and decodes it like the B
 - Mednafen cannot run the flash test; it was checked on a real Saturn with a Power Memory cartridge.
 - Saves are not backed up before the test: copy them to the other device first.
 - A panel lists the first 256 saves of a device.
+- Save names are shown in ASCII only. Comments also show half-width katakana; other bytes, such as two-byte Shift-JIS, show as `?`.

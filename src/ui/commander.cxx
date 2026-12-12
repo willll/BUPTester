@@ -180,7 +180,7 @@ namespace Ui
                 {
                     const SaveInfo &s = p.saves[p.cur];
                     SaveDate d = decodeDate(s.date);
-                    snprintf(line, sizeof line, "%-10s %6u bytes %04u-%02u-%02u %02u:%02u", "", (unsigned)s.size,
+                    snprintf(line, sizeof line, "%-10s %6u B %04u-%02u-%02u %02u:%02u", "", (unsigned)s.size,
                              (unsigned)d.year, (unsigned)d.month, (unsigned)d.day, (unsigned)d.hour, (unsigned)d.minute);
                 }
                 SRL::Debug::Print(1, 22, line);
