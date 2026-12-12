@@ -1,0 +1,13 @@
+# Generate the code documentation: doxygen (output in docs/)
+PROJECT_NAME           = BUPTester
+PROJECT_BRIEF          = "Sega Saturn backup memory tester and save manager"
+INPUT                  = src README.md
+RECURSIVE              = YES
+FILE_PATTERNS          = *.h *.hpp *.c *.cxx
+EXTENSION_MAPPING      = cxx=C++
+USE_MDFILE_AS_MAINPAGE = README.md
+OUTPUT_DIRECTORY       = docs
+GENERATE_LATEX         = NO
+WARN_IF_UNDOCUMENTED   = YES
+WARN_NO_PARAMDOC       = YES
+QUIET                  = YES

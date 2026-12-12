@@ -1,11 +1,18 @@
+/**
+ * @file memtest.c
+ * @brief Memory test patterns: address-in-address, March C-, pseudo-random, and the flash sector test.
+ */
 #include "memtest.h"
 
 /* Host tests override these to inject faults. */
 #ifndef MT_RD
+/** @brief Read data byte i of the device. */
 #define MT_RD(d, i) ((d)->base[(i) * (d)->stride])
+/** @brief Write data byte i of the device. */
 #define MT_WR(d, i, v) ((d)->base[(i) * (d)->stride] = (v))
 #endif
 
+/** @brief Cells between two progress callbacks. */
 #define TICK_CELLS 64
 
 enum { SRC_BG, SRC_ADDR, SRC_RAND };
@@ -29,7 +36,7 @@ void mt_init(mt_dev *d, volatile uint8_t *base, uint32_t size, uint32_t stride, 
     d->tick = tick;
 }
 
-/* Value "0" of a data source at byte i; value "1" is its inverse. */
+/** Value "0" of a data source at byte i; value "1" is its inverse. */
 static uint8_t gen(int src, uint8_t bg, uint32_t i)
 {
     uint32_t h;
@@ -60,7 +67,7 @@ static void mark_bad(mt_dev *d, uint32_t i)
     }
 }
 
-/* One march element: walk the device up or down, applying ops ("w0", "r0w1", ...) to each byte. */
+/** One march element: walk the device up or down, applying ops ("w0", "r0w1", ...) to each byte. */
 static void sweep(mt_dev *d, int down, int src, uint8_t bg, const char *ops)
 {
     uint32_t n, i, tick_mask = d->cell_size * TICK_CELLS - 1;
@@ -86,7 +93,7 @@ static void sweep(mt_dev *d, int down, int src, uint8_t bg, const char *ops)
     }
 }
 
-/* write all, verify + write inverse, verify inverse */
+/** write all, verify + write inverse, verify inverse */
 static void fill_verify(mt_dev *d, const char *name, int src)
 {
     d->name = name;
@@ -95,7 +102,7 @@ static void fill_verify(mt_dev *d, const char *name, int src)
     sweep(d, 0, src, 0, "r1");
 }
 
-/* March C-: stuck-at, transition and coupling faults */
+/** March C-: stuck-at, transition and coupling faults */
 static void march_c(mt_dev *d, const char *name, uint8_t bg)
 {
     d->name = name;

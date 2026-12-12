@@ -72,3 +72,7 @@ BuildDrop/
 cd/
 imgui.ini
 tests/host_test
+tests/logic_test
+!tests/Makefile
+# doxygen output
+docs/
