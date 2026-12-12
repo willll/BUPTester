@@ -153,13 +153,30 @@ enum class RepairAction : uint8_t
 /**
  * @brief Decide what to do with each entry of one name.
  *
- * Keeps the planDuplicates() choice and deletes the others; when no entry is intact, all are deleted.
+ * Proposes deleting only entries whose block list is broken, and identical copies beyond the first. An
+ * entry with a complete chain is kept even when it looks reused: "reused" compares save dates, and the
+ * clock resets when the battery is weak, so a later save can carry an older date. The planDuplicates()
+ * choice is marked Recover when it is not the first entry.
  * @param raw          Device the entries come from.
  * @param entries      Entries from RawBackup::find(), in block order.
  * @param n            Number of entries.
  * @param[out] actions One action per entry.
  */
 void planRepair(RawBackup &raw, const RawEntry *entries, int n, RepairAction *actions);
+
+/**
+ * @brief Find the raw entry of a listed save.
+ *
+ * The BIOS list and RawBackup::find() both run in block order, so the k-th listed entry of a name is its
+ * k-th entry on the blocks. The pair is accepted only when date and size agree, so a disagreement never
+ * points at another version (which Fix would then delete).
+ * @param listed  The device's list, sorted by name (sortByName()), so entries of a name are adjacent.
+ * @param i       Index of the listed save.
+ * @param entries Entries of its name from RawBackup::find().
+ * @param found   Number of entries.
+ * @return Index into entries, or -1 when there is no matching entry.
+ */
+int pairListed(const SaveInfo *listed, int i, const RawEntry *entries, int found);
 
 /** @brief Reads a save the BIOS refuses by picking its intact version from the raw blocks. */
 class RawSaveRecovery final : public SaveRecovery
@@ -169,7 +186,7 @@ public:
     explicit RawSaveRecovery(RawBackup &raw) : raw(raw) {}
 
     /** @copydoc SaveRecovery::recover */
-    bool recover(const char *name, SaveInfo &info, uint8_t *data, uint32_t max) override;
+    bool recover(const char *name, SaveInfo &info, uint8_t *data, uint32_t max, bool biosReadOk) override;
 
 private:
     RawBackup &raw;

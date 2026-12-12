@@ -22,25 +22,31 @@ bool isPlaceholder(const SaveInfo &save)
     return strncmp(save.name, PlaceholderPrefix, sizeof PlaceholderPrefix - 1) == 0;
 }
 
-/// Write a save of exactly `blocks` blocks (zero data). An n-block save holds n * (blockSize - 6) - 30 bytes
-/// (measured in Mednafen: a 30-byte directory entry, then per block a 4-byte tag and a 2-byte list entry).
-static StoreResult writeBlocks(BackupStore &store, const char *name, uint32_t blocks, uint32_t blockSize)
+/// Data source for placeholder saves: any memory, the content doesn't matter.
+struct Fill
 {
-    static uint8_t zero[16384];
+    const uint8_t *data; ///< Readable bytes.
+    uint32_t size;       ///< How many.
+};
+
+/// Write a save of exactly `blocks` blocks. An n-block save holds n * (blockSize - 6) - 30 bytes
+/// (measured in Mednafen: a 30-byte directory entry, then per block a 4-byte tag and a 2-byte list entry).
+static StoreResult writeBlocks(BackupStore &store, const char *name, uint32_t blocks, uint32_t blockSize, const Fill &fill)
+{
     SaveInfo save = {};
     strncpy(save.name, name, sizeof save.name - 1);
     memcpy(save.comment, "DO NOT DEL", 10);
     save.language = 1; // English
     save.size = blocks * (blockSize - 6) - 30;
-    if (save.size > sizeof zero)
+    if (save.size > fill.size)
         return StoreResult::NoSpace;
-    return store.write(save, zero, true);
+    return store.write(save, fill.data, true);
 }
 
 /// A new save gets the lowest free blocks in ascending order (measured in Mednafen). 1-block filler saves
 /// push the next save to the good block just before a bad run; the placeholder starts there, so its directory
 /// entry is on good memory, and covers the run with data only. The fillers are deleted afterwards.
-static const char *reserve(BackupStore &store, const mt_dev &t, const StoreStats &st, uint32_t *blocks, int *saves)
+static const char *reserve(BackupStore &store, const mt_dev &t, const StoreStats &st, const Fill &fill, uint32_t *blocks, int *saves)
 {
     const uint32_t bs = st.blockSize, header = st.totalBlocks - st.freeBlocks; // the format keeps the lowest blocks
     uint32_t next = header, fillers = 0;
@@ -65,11 +71,11 @@ static const char *reserve(BackupStore &store, const mt_dev &t, const StoreStats
             for (; next < first && !err; next++, fillers++)
             {
                 numberedName(name, "FILL", fillers, 5);
-                if (writeBlocks(store, name, 1, bs) != StoreResult::Ok)
+                if (writeBlocks(store, name, 1, bs, fill) != StoreResult::Ok)
                     err = "Filler save write failed";
             }
             numberedName(name, PlaceholderPrefix, a, 4);
-            if (!err && writeBlocks(store, name, b - first + 1, bs) != StoreResult::Ok)
+            if (!err && writeBlocks(store, name, b - first + 1, bs, fill) != StoreResult::Ok)
                 err = "Placeholder save write failed";
             if (!err)
             {
@@ -112,7 +118,8 @@ static void cellsFromPlaceholders(const SaveInfo *keep, int n, uint32_t deviceSi
     }
 }
 
-FormatReport formatAndReserve(BackupStore &store, uint32_t deviceSize, mt_dev &bad, bool keepPlaceholders)
+FormatReport formatAndReserve(BackupStore &store, uint32_t deviceSize, mt_dev &bad, bool keepPlaceholders, const uint8_t *fill,
+                              uint32_t fillSize)
 {
     static SaveInfo kept[64];
     FormatReport r = {};
@@ -132,7 +139,7 @@ FormatReport formatAndReserve(BackupStore &store, uint32_t deviceSize, mt_dev &b
         cellsFromPlaceholders(kept, nkept, deviceSize, r.stats.totalBlocks - r.stats.freeBlocks, r.stats.blockSize, bad);
     if (bad.bad_cells)
     {
-        r.reserveError = reserve(store, bad, r.stats, &r.reservedBlocks, &r.reservedSaves);
+        r.reserveError = reserve(store, bad, r.stats, Fill{fill, fillSize}, &r.reservedBlocks, &r.reservedSaves);
         r.status = store.stats(r.stats);
     }
     return r;

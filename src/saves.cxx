@@ -63,7 +63,8 @@ TransferResult transferSave(BackupStore &from, BackupStore &to, const SaveInfo &
     SaveInfo save = original;
     bool fits = save.size <= sizeof data; // a broken entry's size can be garbage: then only recovery can help
     StoreResult r = fits ? from.read(save.name, data) : StoreResult::Broken;
-    bool recovered = r != StoreResult::Ok && recovery && recovery->recover(original.name, save, data, sizeof data);
+    // the BIOS reads the first entry of a name and can report "ok" on a damaged one: ask recovery either way
+    bool recovered = recovery && recovery->recover(original.name, save, data, sizeof data, r == StoreResult::Ok);
     if (r != StoreResult::Ok && !recovered)
         return fits ? TransferResult{TransferStep::Read, r, false} : TransferResult{TransferStep::TooLarge, StoreResult::Ok, false};
     move = move && !recovered;

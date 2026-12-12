@@ -213,12 +213,14 @@ static std::vector<uint32_t> range(uint32_t first, uint32_t last)
 }
 
 // Reserve bad cells after a check, then format keeping the placeholders: both must cover the same blocks.
+static std::vector<uint8_t> fill(512 * 1024, 0xA5); // stands in for the BIOS ROM
+
 static void checkReservation(uint32_t totalBlocks, uint32_t blockSize, uint32_t deviceSize, std::initializer_list<uint32_t> cells,
                              std::vector<std::pair<const char *, std::vector<uint32_t>>> expected)
 {
     FakeStore store(totalBlocks, blockSize);
     mt_dev t = badCells(deviceSize, cells);
-    FormatReport r = formatAndReserve(store, deviceSize, t, false);
+    FormatReport r = formatAndReserve(store, deviceSize, t, false, fill.data(), (uint32_t)fill.size());
     assert(r.format == StoreResult::Ok && r.status == StoreResult::Ok && !r.reserveError);
     uint32_t reserved = 0;
     for (auto &e : expected)
@@ -231,7 +233,7 @@ static void checkReservation(uint32_t totalBlocks, uint32_t blockSize, uint32_t 
 
     put(store, "GAME_SAVE01", 3000, 0x5A);
     mt_dev scratch = badCells(deviceSize, {});
-    r = formatAndReserve(store, deviceSize, scratch, true);
+    r = formatAndReserve(store, deviceSize, scratch, true, fill.data(), (uint32_t)fill.size());
     assert(!r.reserveError && store.files.size() == expected.size() && !store.find("GAME_SAVE01"));
     for (auto &e : expected)
         assert(store.blocksOf(e.first) == e.second);
@@ -266,10 +268,12 @@ int main()
     checkReservation(1024, 512, 512 * 1024, {9, 21}, {{"BAD_BLK0018", range(17, 19)}, {"BAD_BLK0042", range(41, 43)}});
     checkReservation(2048, 256, 512 * 1024, {9, 21}, {{"BAD_BLK0036", range(35, 39)}, {"BAD_BLK0084", range(83, 87)}});
     checkReservation(512, 64, 32 * 1024, {2, 5, 6}, {{"BAD_BLK0002", range(2, 2)}, {"BAD_BLK0005", range(4, 6)}});
+    // 32 Mbit SRAM: 8 KB cells, two adjacent bad cells need a 33-block placeholder (over 16 KB of data)
+    checkReservation(8192, 512, 4 * 1024 * 1024, {9, 10}, {{"BAD_BLK0144", range(143, 175)}});
     {
         FakeStore store(512, 64);
         mt_dev t = badCells(32 * 1024, {1}); // the format header's block
-        assert(formatAndReserve(store, 32 * 1024, t, false).reserveError);
+        assert(formatAndReserve(store, 32 * 1024, t, false, fill.data(), (uint32_t)fill.size()).reserveError);
     }
 
     // copy, replace prompt, move, failures
@@ -322,6 +326,8 @@ int main()
         writeRaw(m, bs, dupe2, "DUPE", 400, dupe);
         writeRaw(m, bs, {100, 101}, "BROKEN2", 500, pattern(50, 5));
         writeRaw(m, bs, {110, 111}, "BROKEN2", 600, pattern(50, 6));
+        writeRaw(m, bs, {120, 121}, "TWO_VERS", 100, pattern(50, 7)); // current save, older date after a clock reset
+        writeRaw(m, bs, {130, 131}, "TWO_VERS", 900, pattern(50, 8)); // old version whose in-use bit came back
         m.bytes[100 * bs + 4 + 31] = 2; // their block lists now point at other saves' first blocks
         m.bytes[110 * bs + 4 + 31] = 10;
 
@@ -353,7 +359,8 @@ int main()
         assert(a[0] == RepairAction::Delete && a[1] == RepairAction::Delete);
         raw.find("ACC_SFTM_01", e, 8);
         planRepair(raw, e, 2, a);
-        assert(a[0] == RepairAction::Delete && a[1] == RepairAction::Recover);
+        // the ghost looks reused only by its date, which a clock reset makes unreliable: kept, user decides
+        assert(e[0].chainOk && e[0].overwritten && a[0] == RepairAction::Keep && a[1] == RepairAction::Recover);
         raw.find("DUPE", e, 8);
         planRepair(raw, e, 2, a);
         assert(a[0] == RepairAction::Keep && a[1] == RepairAction::Delete);
@@ -364,8 +371,22 @@ int main()
         // recovery picks the intact version
         RawSaveRecovery recovery(raw);
         SaveInfo info;
-        assert(recovery.recover("ACC_SFTM_01", info, buf, sizeof buf) && info.date == 200 && memcmp(buf, accNew.data(), 1976) == 0);
-        assert(!recovery.recover("BROKEN2", info, buf, sizeof buf) && !recovery.recover("MISSING", info, buf, sizeof buf));
+        assert(recovery.recover("ACC_SFTM_01", info, buf, sizeof buf, false) && info.date == 200 && memcmp(buf, accNew.data(), 1976) == 0);
+        assert(recovery.recover("ACC_SFTM_01", info, buf, sizeof buf, true)); // the BIOS reads the ghost first
+        assert(!recovery.recover("BROKEN2", info, buf, sizeof buf, false) && !recovery.recover("MISSING", info, buf, sizeof buf, false));
+        assert(!recovery.recover("GOOD_SAVE", info, buf, sizeof buf, true));   // the BIOS read is the intact entry
+        assert(recovery.recover("GOOD_SAVE", info, buf, sizeof buf, false));   // the BIOS refused an intact entry
+        assert(!recovery.recover("TWO_VERS", info, buf, sizeof buf, true));    // a good BIOS read beats a newer date
+
+        // pairing listed saves with raw entries: position within the name, and date and size must agree
+        raw.find("ACC_SFTM_01", e, 8);
+        SaveInfo listed[3] = {save("ACC_SFTM_01", 1976), save("ACC_SFTM_01", 1976), save("ACC_SFTM_01", 1976)};
+        listed[0].date = 100;
+        listed[1].date = 200;
+        assert(pairListed(listed, 0, e, 2) == 0 && pairListed(listed, 1, e, 2) == 1);
+        listed[1].date = 999;
+        assert(pairListed(listed, 1, e, 2) == -1); // disagreement: never another version
+        assert(pairListed(listed, 2, e, 2) == -1); // listed more often than found
 
         // a copy the device refuses falls back to recovery; a move then keeps the original
         FakeStore internal(512, 64), cart(2048, 256);
@@ -380,6 +401,18 @@ int main()
         assert(r.failed == TransferStep::Read && r.code == StoreResult::Broken); // without recovery
         SaveInfo garbage = save("ACC_SFTM_01", 0xFFFFFF00);                     // a ghost's size can be anything
         assert(transferSave(internal, cart, garbage, false, prompt, all, &recovery).recovered);
+
+        // the BIOS reads the ghost as "ok": the intact version is copied anyway, and a move keeps the source
+        FakeStore readable(512, 64), cart2(2048, 256);
+        put(readable, "ACC_SFTM_01", 1976, 0xEE);
+        put(readable, "GOOD_SAVE", 200, 0x11);
+        r = transferSave(readable, cart2, readable.find("ACC_SFTM_01")->info, true, prompt, all, &recovery);
+        assert(r.failed == TransferStep::None && r.recovered && readable.find("ACC_SFTM_01"));
+        assert(cart2.find("ACC_SFTM_01")->data == accNew);
+        // a save with one intact entry is copied from the BIOS read, and a move deletes it
+        r = transferSave(readable, cart2, readable.find("GOOD_SAVE")->info, true, prompt, all, &recovery);
+        assert(r.failed == TransferStep::None && !r.recovered && !readable.find("GOOD_SAVE"));
+        assert(cart2.find("GOOD_SAVE")->data == std::vector<uint8_t>(200, 0x11));
 
         // removing the ghost leaves the intact entry, and only clears the first byte of the ghost
         assert(raw.find("ACC_SFTM_01", e, 8) == 2);

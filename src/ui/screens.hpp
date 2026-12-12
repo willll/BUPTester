@@ -34,14 +34,6 @@ namespace Ui
     void showDetails(const Device &dev);
 
     /**
-     * @brief Compare the entries of each name listed more than once and remove all but one.
-     *
-     * RAM devices only (see rawWritable()). The user confirms each name.
-     * @param dev The device.
-     */
-    void runDuplicateCleanup(Device &dev);
-
-    /**
      * @brief Show how a save is stored: the BIOS read result, and for each entry with its name its block
      *        chain, what breaks it and which other save shares its blocks. Read-only.
      * @param dev  The device.

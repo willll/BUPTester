@@ -39,7 +39,7 @@ The build writes these files to `BuildDrop/`:
 Two native test programs check the code that doesn't need a Saturn:
 
 - `host_test` runs the memory test patterns (`src/memtest.c`) against simulated memory with injected faults (a stuck bit, coupling between two cells, a dead address line), for both the RAM and the flash test, and checks that exactly the right cells are flagged.
-- `logic_test` runs the save logic against a fake backup device that behaves like the BIOS: copy, move, the replace prompt, duplicate names, dates, and bad-block placeholders on each device type (including that a format keeps them). It also runs the raw reader on a memory image with a ghost entry, identical copies and broken block lists: recovery, the cleanup and repair choices, and that removing an entry changes only its first byte. It also checks that sorting by name keeps same-name entries in device order.
+- `logic_test` runs the save logic against a fake backup device that behaves like the BIOS: copy, move, the replace prompt, duplicate names, dates, and bad-block placeholders on each device type (including that a format keeps them). It also runs the raw reader on a memory image with a ghost entry, identical copies and broken block lists: recovery (including a ghost the device reads as "ok"), the repair choices, and that removing an entry changes only its first byte. It also checks that sorting by name keeps same-name entries in device order.
 
 ```sh
 make -C tests
@@ -56,7 +56,7 @@ make -C tests
 | `src/raw_backup.*` | Reading the save format directly from the device's bytes: entries, block chains, duplicates, recovery |
 | `src/memtest.*` | Memory test patterns and the bad-cell map (plain C) |
 | `src/device.*` | Detection of the internal memory and the cartridge (ID byte, flash chip) |
-| `src/ui/` | Screens: the save manager (`commander`), check and format (`maintenance`), diagnose, inspect and duplicate cleanup (`duplicates`), `details`, shared text helpers with the katakana glyphs |
+| `src/ui/` | Screens: the save manager (`commander`), check and format (`maintenance`), diagnose, inspect and fix (`diagnose`), `details`, shared text helpers with the katakana glyphs |
 | `src/main.cxx` | Wires the BIOS-backed stores to the detected devices and starts the save manager |
 
 The code is documented with Doxygen comments. Run `doxygen` in the project folder to generate the HTML documentation in `docs/html/`.
@@ -81,7 +81,7 @@ Burn `BUPTEST.cue`/`.bin` to a CD-R, or copy them to an optical drive emulator. 
 
 ## Usage
 
-The main screen is a two-panel save manager, in the style of Norton Commander: the internal memory on the left, the cartridge on the right. Each panel lists the saves sorted by name, with their size in blocks, and the free block count. Entries sharing a name stay in device order, so the one the BIOS uses comes first. The bottom lines show the comment, size and date of the save under the cursor, and the result of the last operation. Comments written in half-width katakana are shown with katakana glyphs taken from the free [Misaki font](https://littlelimit.net/misaki.htm) (8×8, by Num Kadoma).
+The main screen is a two-panel save manager, in the style of Norton Commander: the internal memory on the left, the cartridge on the right. Each panel lists the saves sorted by name, with their size in bytes (block sizes differ between devices, so bytes compare across panels), and the free block count. The screen runs at 352×240 for 44 text columns. Entries sharing a name stay in device order, so the one the BIOS uses comes first. The bottom lines show the comment, size and date of the save under the cursor, and the result of the last operation. Comments written in half-width katakana are shown with katakana glyphs taken from the free [Misaki font](https://littlelimit.net/misaki.htm) (8×8, by Num Kadoma).
 
 | Button | Action |
 |---|---|
@@ -93,7 +93,7 @@ The main screen is a two-panel save manager, in the style of Norton Commander: t
 | C | Move them: copy, verify the copy, then delete the original |
 | Y | Delete them |
 | X | Device details |
-| START | Device menu: inspect the save under the cursor, diagnose and fix, check memory, format, clean up duplicates, details |
+| START | Device menu: inspect the save under the cursor, diagnose and fix, check memory, format, details |
 
 Copy, move and delete ask for confirmation (A yes, B no). If a save with the same name already exists on the other device, you're asked whether to replace it (C replaces all). Every copy is read back with the BIOS verify function, and a move only deletes the original once the copy has been verified. A save larger than 32 KB can't be copied: the internal memory couldn't hold it anyway.
 
@@ -103,24 +103,24 @@ After a copy or move, the saves that failed stay marked, so you can see them and
 
 ### Duplicate names and broken saves
 
-When the BIOS deletes a save, it only clears an "in use" bit in the save's first block; the name, block list and data stay. If that bit comes back on, for example on a failing memory chip, the old version is listed again under the same name. The BIOS memory manager then shows the save twice. The BIOS reads, copies and deletes only the first entry of a name, which may be the old version whose blocks were since reused by other saves. That is when a read fails with code 8.
+When the BIOS deletes a save, it only clears an "in use" bit in the save's first block; the name, block list and data stay. If that bit comes back on, for example on a failing memory chip, the old version is listed again under the same name. The BIOS memory manager then shows the save twice. The BIOS reads, copies and deletes only the first entry of a name, which may be the old version whose blocks were since reused by other saves. Then the read fails with code 8, or worse, succeeds and returns the old, partly overwritten data.
 
 BUPTester handles this in three ways:
 
 - Later entries with an already-listed name show as `=` in grey. They can't be marked, copied or deleted, because the BIOS would act on the first one instead.
-- **Recovery during a copy.** When the BIOS refuses to read a save, BUPTester reads the device's blocks directly. It picks the version whose block chain is intact and whose blocks no newer save has reused (the newest if several are intact), and writes that version to the other device, verified as usual. The message says how many saves were recovered. A move keeps the original in that case, because deleting it by name would hit the broken entry.
-- **Clean up duplicates** (device menu, RAM devices only) goes through each duplicated name and lists its entries with their block, date, size and state:
+- **Recovery during a copy.** Before using what the BIOS read, BUPTester reads the device's blocks directly. When the entry the BIOS reads is damaged or refused, it picks the version whose block chain is intact and whose blocks no newer save has reused (the newest if several are intact), and writes that version to the other device, verified as usual. The message says how many saves were recovered. A move keeps the original in that case, because deleting it by name would hit the damaged entry.
+- **Diagnose saves and fix** (device menu, see below) shows every entry with its state, and deletes the damaged ones so the BIOS reads the intact version again:
 
   | State | Meaning |
   |---|---|
   | `intact` | Block chain complete and not reused |
   | `shared` | Intact, shares blocks with another entry of the same name (usually an identical copy) |
-  | `reused` | A newer save of another name uses some of its blocks: its data is partly lost |
+  | `reused` | A save of another name with a newer date uses some of its blocks: its data is probably partly lost |
   | `broken` | Its block list is damaged |
 
-  It recommends one entry to keep: any of them if all are intact and identical, otherwise the only intact one, or the newest intact one. Choose another with Up/Down, press **A** and confirm to remove the others, or **B** to skip that name. Removing an entry clears its "in use" bit, exactly like the BIOS delete, so blocks it shares with the kept entry stay in use. On flash cartridges the cleanup isn't available, because flash can't be changed one byte at a time.
+  `reused` is judged from save dates. The Saturn clock resets when its battery is weak, so a save written later can carry an older date: treat `reused` as a warning, not a verdict.
 
-Copy what you can to the other device before cleaning up.
+Copy what you can to the other device before fixing anything.
 
 ### Device menu (START)
 
@@ -139,8 +139,9 @@ Copy what you can to the other device before cleaning up.
 
   **C = fix** lists the entries with a problem and what it proposes for each:
   - `keep, intact`: the name's intact entry. The entries before it are deleted, so the BIOS reads this one again (recovered).
-  - `delete`: a damaged entry with no intact copy, or a redundant copy.
-  - `keep`: left alone, e.g. a save the BIOS refuses but whose chain looks intact.
+  - `intact, hidden`: the same, but an entry before it is still kept, so the BIOS keeps reading that one. Toggle the earlier entries to delete them if you agree.
+  - `delete`: an entry whose block list is broken, or an identical copy of an entry that is kept.
+  - `keep`: every other entry, including `reused` ones: their chain is complete, and only the dates say they were overwritten. Toggle them yourself if you know which version is good.
 
   ![The fix screen: the intact RPG_DATA_01 is kept, the broken entries and the redundant copy are deleted](images/fix.png)
 
@@ -149,7 +150,6 @@ Copy what you can to the other device before cleaning up.
 - **Inspect** *save* (first item, for the save under the cursor) shows the BIOS read result and, for each entry with that name, its block chain: how many blocks its size needs and how many were found, what breaks the chain, and which other save shares its blocks. It changes nothing.
 
   ![Inspect: the first entry is an old copy with a broken chain, the second one is intact](images/inspect.png)
-- **Clean up duplicates** resolves saves listed more than once (see above). Not shown for flash cartridges.
 - **Device details** is the same page as X.
 - **Size** appears only for a cartridge with an unknown ID: choose its size with Left/Right before checking it.
 

@@ -84,22 +84,26 @@ struct TransferResult
 {
     TransferStep failed; ///< TransferStep::None on success.
     StoreResult code;    ///< Device result of the failed step.
-    bool recovered;      ///< The source refused the read; the data came from SaveRecovery.
+    bool recovered;      ///< The data came from SaveRecovery, not from the BIOS read.
 };
 
-/** @brief Second chance when the source device refuses to read a save. */
+/** @brief Finds the intact version of a save when the BIOS can't be trusted to read it. */
 class SaveRecovery
 {
 public:
     /**
-     * @brief Find an intact version of a save by other means.
-     * @param name      Save name.
-     * @param[out] info Directory entry of the version found.
-     * @param[out] data Its data.
-     * @param max       Size of data.
-     * @return False when nothing intact was found.
+     * @brief Find the intact version of a save when the BIOS read can't be used.
+     *
+     * The BIOS reads the first entry of a name, and can report success on a damaged one.
+     * @param name       Save name.
+     * @param[out] info  Directory entry of the version found.
+     * @param[out] data  Its data; untouched when the result is false.
+     * @param max        Size of data.
+     * @param biosReadOk The BIOS read succeeded. Then a version is returned only if the first entry
+     *                   is not the intact one.
+     * @return True when the data to use came from here.
      */
-    virtual bool recover(const char *name, SaveInfo &info, uint8_t *data, uint32_t max) = 0;
+    virtual bool recover(const char *name, SaveInfo &info, uint8_t *data, uint32_t max, bool biosReadOk) = 0;
 
 protected:
     ~SaveRecovery() = default; ///< Never deleted through the interface.
@@ -111,9 +115,9 @@ static const uint32_t MaxTransferSize = 32 * 1024;
 /**
  * @brief Copy or move one save between devices.
  *
- * The copy is verified before a move deletes the original. When the source refuses the read, recovery
- * supplies the data if it can; a move then keeps the original, because deleting by name would hit the
- * broken entry, not the recovered one.
+ * The copy is verified before a move deletes the original. Recovery supplies the data when the source
+ * refuses the read, or when the entry the BIOS reads is damaged and a later one is intact; a move then
+ * keeps the original, because deleting by name would hit the damaged entry, not the recovered one.
  * @param from           Source device.
  * @param to             Destination device.
  * @param save           The save, as listed by from.
@@ -121,7 +125,7 @@ static const uint32_t MaxTransferSize = 32 * 1024;
  * @param prompt         Asked when to already has a save with that name.
  * @param[in,out] replaceAll Start with false; set once the user answers ReplaceAnswer::All, after which
  *                       conflicts are replaced without asking.
- * @param recovery       Used when from refuses the read; nullptr for none.
+ * @param recovery       Checks the source's raw entries; nullptr to trust the BIOS read.
  * @return Where the transfer stopped, if it did.
  */
 TransferResult transferSave(BackupStore &from, BackupStore &to, const SaveInfo &save, bool move, ReplacePrompt &prompt,

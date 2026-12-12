@@ -193,18 +193,36 @@ DuplicatePlan planDuplicates(RawBackup &raw, const RawEntry *entries, int n)
 
 void planRepair(RawBackup &raw, const RawEntry *entries, int n, RepairAction *actions)
 {
-    int keep = n ? planDuplicates(raw, entries, n).keep : -1;
+    DuplicatePlan plan = n ? planDuplicates(raw, entries, n) : DuplicatePlan{DuplicateVerdict::NoneIntact, -1};
     for (int i = 0; i < n; i++)
-        actions[i] = i != keep ? RepairAction::Delete : i > 0 ? RepairAction::Recover : RepairAction::Keep;
+    {
+        bool redundant = plan.verdict == DuplicateVerdict::Identical && i != plan.keep;
+        actions[i] = !entries[i].chainOk || redundant ? RepairAction::Delete
+                     : i == plan.keep && i > 0       ? RepairAction::Recover
+                                                     : RepairAction::Keep;
+    }
 }
 
-bool RawSaveRecovery::recover(const char *name, SaveInfo &info, uint8_t *data, uint32_t max)
+int pairListed(const SaveInfo *listed, int i, const RawEntry *entries, int found)
+{
+    int k = 0;
+    for (int j = i - 1; j >= 0 && strcmp(listed[j].name, listed[i].name) == 0; j--)
+        k++;
+    bool same = k < found && entries[k].info.date == listed[i].date && entries[k].info.size == listed[i].size;
+    return same ? k : -1;
+}
+
+bool RawSaveRecovery::recover(const char *name, SaveInfo &info, uint8_t *data, uint32_t max, bool biosReadOk)
 {
     RawEntry entries[8];
     int n = raw.find(name, entries, 8);
     n = n < 8 ? n : 8;
+    if (n == 0 || (biosReadOk && entries[0].intact())) // the BIOS read the intact first entry: trust it
+        return false;
     DuplicatePlan plan = planDuplicates(raw, entries, n);
-    if (plan.keep < 0 || !raw.readData(entries[plan.keep], data, max))
+    if (plan.keep < 0)
+        return false;
+    if (!raw.readData(entries[plan.keep], data, max))
         return false;
     info = entries[plan.keep].info;
     return true;

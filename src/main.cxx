@@ -16,7 +16,7 @@ static Device devices[2];                 ///< Devices found at start.
 /// @return Never returns: the save manager runs until power-off.
 int main()
 {
-    SRL::Core::Initialize(SRL::Types::HighColor::Colors::Black);
+    SRL::Core::Initialize(SRL::Types::HighColor::Colors::Black, SRL::TV::Resolutions::Normal352x240); // 44 text columns
     Ui::initColors();
     BiosBackupStore::init();
     CartProbe probe;

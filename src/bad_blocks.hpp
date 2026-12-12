@@ -43,6 +43,10 @@ struct FormatReport
  * @param[in,out] bad      Bad cells to reserve. With keepPlaceholders it is overwritten with the cells of
  *                         the placeholders found before the format.
  * @param keepPlaceholders Read the placeholders already on the device first and reserve the same blocks again.
+ * @param fill             Data written into the placeholders. Its content doesn't matter, only its size:
+ *                         the largest placeholder (32 bad cells) needs 32 cells plus one block.
+ * @param fillSize         Bytes readable from fill.
  * @return What the format and the reservation did.
  */
-FormatReport formatAndReserve(BackupStore &store, uint32_t deviceSize, mt_dev &bad, bool keepPlaceholders);
+FormatReport formatAndReserve(BackupStore &store, uint32_t deviceSize, mt_dev &bad, bool keepPlaceholders, const uint8_t *fill,
+                              uint32_t fillSize);

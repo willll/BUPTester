@@ -12,6 +12,7 @@ namespace Ui
     namespace
     {
         const int Rows = 16;
+        const int Width = 41; // text columns 1..41 of the 44 at 352x240; the TV crops the right edge
         const int MaxSaves = 256; // shortcut: a panel lists the first 256 saves only, raise it if a device ever holds more
 
         struct Panel
@@ -93,7 +94,7 @@ namespace Ui
             Panel panels[2];
             int active;
             const CartProbe *probe;
-            char message[41], detail[41];
+            char message[Width + 1], detail[Width + 1];
             uint8_t messageColor;
 
             void loadPanels()
@@ -112,19 +113,19 @@ namespace Ui
             void drawPanel(int pi)
             {
                 const Panel &p = panels[pi];
-                const uint8_t x = 1 + pi * 20;
+                const uint8_t x = 1 + pi * 21; // two panels of 20 columns, divider at column 21
                 char line[24], name[12];
 
                 if (!p.dev)
-                    snprintf(line, sizeof line, "%-19s", "Cartridge");
+                    snprintf(line, sizeof line, "%-20s", "Cartridge");
                 else
-                    snprintf(line, sizeof line, "%-9.9s %4uKB%s", p.dev->name, (unsigned)(p.dev->size / 1024),
+                    snprintf(line, sizeof line, "%-9.9s  %4uKB%s", p.dev->name, (unsigned)(p.dev->size / 1024),
                              p.dev->flashSector ? " fl" : "   ");
                 setColor(pi == active ? Yellow : White);
                 SRL::Debug::Print(x, 1, line);
                 setColor(Grey);
-                SRL::Debug::Print(x, 2, "-------------------");
-                SRL::Debug::Print(x, 3 + Rows, "-------------------");
+                SRL::Debug::Print(x, 2, "--------------------");
+                SRL::Debug::Print(x, 3 + Rows, "--------------------");
 
                 for (int r = 0; r < Rows; r++)
                 {
@@ -134,7 +135,7 @@ namespace Ui
                         const char *text = "";
                         if (r == 0)
                             text = !p.dev ? "No cartridge" : !p.ready() ? statusText(p.status) : p.n == 0 ? "No saves" : "";
-                        snprintf(line, sizeof line, " %-18s", text);
+                        snprintf(line, sizeof line, " %-19s", text);
                         if (!p.dev && r == 1) // what the slot and the BIOS report, to diagnose undetected cartridges
                             snprintf(line, sizeof line, " ID 0x%02X chip %02X  ", probe->id, probe->flashChip);
                         if (!p.dev && r == 2)
@@ -144,8 +145,9 @@ namespace Ui
                     else
                     {
                         printable(name, (const uint8_t *)p.saves[i].name, 11);
-                        snprintf(line, sizeof line, "%c%-11s %4u  ", p.dup[i] ? '=' : p.mark[i] ? '*' : ' ', name,
-                                 (unsigned)p.saves[i].blocks);
+                        // bytes, not blocks: block sizes differ between devices, bytes compare across panels
+                        snprintf(line, sizeof line, "%c%-11s %7u", p.dup[i] ? '=' : p.mark[i] ? '*' : ' ', name,
+                                 (unsigned)p.saves[i].size);
                         setColor(pi == active && i == p.cur        ? Yellow
                                  : isPlaceholder(p.saves[i])       ? Red
                                  : p.dup[i]                        ? Grey
@@ -160,22 +162,22 @@ namespace Ui
                     snprintf(line, sizeof line, "%u/%u blk free%s     ", (unsigned)p.stats.freeBlocks,
                              (unsigned)p.stats.totalBlocks, p.truncated ? "+" : "");
                 else
-                    snprintf(line, sizeof line, "%-19s", "");
+                    snprintf(line, sizeof line, "%-20s", "");
                 SRL::Debug::Print(x, 4 + Rows, line);
                 setColor(White);
             }
 
             void draw()
             {
-                char line[41];
+                char line[Width + 1];
                 SRL::Debug::Print(1, 0, "BUPTester - backup memory manager");
                 for (uint8_t y = 1; y < 5 + Rows; y++)
-                    SRL::Debug::Print(20, y, " ");
+                    SRL::Debug::Print(21, y, " ");
                 drawPanel(0);
                 drawPanel(1);
 
                 const Panel &p = panels[active];
-                snprintf(line, sizeof line, "%-39s", "");
+                snprintf(line, sizeof line, "%-41s", "");
                 if (p.ready() && p.n > 0)
                 {
                     const SaveInfo &s = p.saves[p.cur];
@@ -186,10 +188,10 @@ namespace Ui
                 SRL::Debug::Print(1, 22, line);
                 if (p.ready() && p.n > 0)
                     printText(1, 22, p.saves[p.cur].comment, 10); // over the blank comment field
-                snprintf(line, sizeof line, "%-39s", message);
+                snprintf(line, sizeof line, "%-41s", message);
                 setColor(messageColor);
                 SRL::Debug::Print(1, 23, line);
-                snprintf(line, sizeof line, "%-39s", detail);
+                snprintf(line, sizeof line, "%-41s", detail);
                 SRL::Debug::Print(1, 24, line);
                 setColor(Grey);
                 SRL::Debug::Print(1, 25, "A mark  Z all  B copy  C move  Y delete");
@@ -200,9 +202,9 @@ namespace Ui
             /// A yes, B no, C (when allowed) yes to all: returns 1, 0 or 2.
             int ask(const char *question, bool allowAll = false)
             {
-                char line[41];
+                char line[Width + 1];
                 snprintf(line, sizeof line, "%s A=yes B=no%s", question, allowAll ? " C=all" : "");
-                snprintf(message, sizeof message, "%-39s", line);
+                snprintf(message, sizeof message, "%-41s", line);
                 setColor(Yellow);
                 SRL::Debug::Print(1, 23, message);
                 setColor(White);
@@ -221,9 +223,9 @@ namespace Ui
 
             void progress(const char *verb, const char *name, int i, int n)
             {
-                char line[41];
+                char line[Width + 1];
                 snprintf(line, sizeof line, "%s %s (%d/%d)", verb, name, i, n);
-                snprintf(message, sizeof message, "%-39s", line);
+                snprintf(message, sizeof message, "%-41s", line);
                 SRL::Debug::Print(1, 23, message);
                 waitFrame();
             }
@@ -326,18 +328,16 @@ namespace Ui
                 if (!p.dev)
                     return setMessage(Grey, "No cartridge in this panel");
                 Device &dev = *p.dev;
-                enum Item { Inspect, Diagnose, Check, Format, Duplicates, Details, Size, Back };
+                enum Item { Inspect, Diagnose, Check, Format, Details, Size, Back };
                 static const char *const labels[] = {"", "Diagnose saves (find corrupted)", "Check memory (test, erases saves)",
-                                                     "Format (keeps BAD_BLK)", "Clean up duplicates", "Device details", "", "Back"};
-                Item items[8];
+                                                     "Format (keeps BAD_BLK)", "Device details", "", "Back"};
+                Item items[7];
                 int n = 0;
                 if (p.cur < p.n)
                     items[n++] = Inspect;
                 items[n++] = Diagnose;
                 items[n++] = Check;
                 items[n++] = Format;
-                if (rawWritable(dev))
-                    items[n++] = Duplicates;
                 items[n++] = Details;
                 if (dev.sizeUnknown)
                     items[n++] = Size;
@@ -350,7 +350,7 @@ namespace Ui
                     SRL::Debug::Print(1, 1, "%s menu", dev.name);
                     for (int i = 0; i < n; i++)
                     {
-                        char line[41];
+                        char line[Width + 1];
                         if (items[i] == Inspect)
                             snprintf(line, sizeof line, "%c Inspect %-27s", i == sel ? '>' : ' ', p.saves[p.cur].name);
                         else if (items[i] == Size)
@@ -385,8 +385,6 @@ namespace Ui
                             runCheck(dev);
                         else if (items[sel] == Format)
                             runFormat(dev);
-                        else if (items[sel] == Duplicates)
-                            runDuplicateCleanup(dev);
                         else if (items[sel] == Details)
                             showDetails(dev);
                         break;

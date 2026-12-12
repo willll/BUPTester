@@ -11,6 +11,10 @@ namespace Ui
     static const uint8_t MapX = 6, MapY = 6;
     static uint32_t drawnBadCells;
     static mt_dev test;
+    // Placeholder data: its content doesn't matter, so the 512 KB BIOS ROM (cache-through address) serves as a
+    // source larger than any placeholder (32 cells of 8 KB on a 32 Mbit cartridge) without a buffer.
+    static const uint8_t *const BiosRom = (const uint8_t *)0x20000000;
+    static const uint32_t BiosRomSize = 512 * 1024;
 
     static void drawMap(const mt_dev *d, bool done)
     {
@@ -41,7 +45,7 @@ namespace Ui
         SRL::Debug::PrintClearLine(24);
         SRL::Debug::Print(1, 24, "Formatting %s...", dev.name);
         waitFrame();
-        FormatReport r = formatAndReserve(*dev.store, dev.size, test, keepPlaceholders);
+        FormatReport r = formatAndReserve(*dev.store, dev.size, test, keepPlaceholders, BiosRom, BiosRomSize);
 
         SRL::Debug::PrintClearLine(24);
         setColor(r.format == StoreResult::Ok && r.status == StoreResult::Ok ? Green : Red);
