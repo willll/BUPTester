@@ -42,6 +42,7 @@ namespace Ui
                     truncated = total > MaxSaves;
                 }
                 findDuplicates(saves, n, dup);
+                sortByName(saves, dup, n);
                 cur = cur < n ? cur : (n > 0 ? n - 1 : 0);
                 top = top < cur ? top : cur;
             }
@@ -117,7 +118,7 @@ namespace Ui
                 if (!p.dev)
                     snprintf(line, sizeof line, "%-19s", "Cartridge");
                 else
-                    snprintf(line, sizeof line, "%-9.9s %4uKB%s  ", p.dev->name, (unsigned)(p.dev->size / 1024),
+                    snprintf(line, sizeof line, "%-9.9s %4uKB%s", p.dev->name, (unsigned)(p.dev->size / 1024),
                              p.dev->flashSector ? " fl" : "   ");
                 setColor(pi == active ? Yellow : White);
                 SRL::Debug::Print(x, 1, line);
@@ -166,7 +167,7 @@ namespace Ui
 
             void draw()
             {
-                char line[41], comment[11];
+                char line[41];
                 SRL::Debug::Print(1, 0, "BUPTester - backup memory manager");
                 for (uint8_t y = 1; y < 5 + Rows; y++)
                     SRL::Debug::Print(20, y, " ");
@@ -179,11 +180,12 @@ namespace Ui
                 {
                     const SaveInfo &s = p.saves[p.cur];
                     SaveDate d = decodeDate(s.date);
-                    printable(comment, s.comment, 10);
-                    snprintf(line, sizeof line, "%-10s %6u bytes %04u-%02u-%02u %02u:%02u", comment, (unsigned)s.size,
+                    snprintf(line, sizeof line, "%-10s %6u bytes %04u-%02u-%02u %02u:%02u", "", (unsigned)s.size,
                              (unsigned)d.year, (unsigned)d.month, (unsigned)d.day, (unsigned)d.hour, (unsigned)d.minute);
                 }
                 SRL::Debug::Print(1, 22, line);
+                if (p.ready() && p.n > 0)
+                    printText(1, 22, p.saves[p.cur].comment, 10); // over the blank comment field
                 snprintf(line, sizeof line, "%-39s", message);
                 setColor(messageColor);
                 SRL::Debug::Print(1, 23, line);

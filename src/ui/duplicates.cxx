@@ -103,6 +103,24 @@ namespace Ui
         }
     }
 
+    /// What breaks an entry's chain, or the save of another name sharing its blocks, in 12 characters.
+    static void shortReason(const RawEntry &e, char out[13])
+    {
+        const char *err = e.chainError;
+        if (!err)
+            snprintf(out, 13, e.sharedWith[0] ? "w/ %.9s" : "", e.sharedWith);
+        else if (strcmp(err, "link to a save") == 0)
+            snprintf(out, 13, "->save %u", (unsigned)e.badLink);
+        else if (strcmp(err, "link out of range") == 0)
+            snprintf(out, 13, "->%u range", (unsigned)e.badLink);
+        else if (strcmp(err, "link repeated") == 0)
+            snprintf(out, 13, "repeat %u", (unsigned)e.badLink);
+        else if (strcmp(err, "length wrong for size") == 0)
+            snprintf(out, 13, "len %u/%u", (unsigned)e.info.blocks, (unsigned)e.needed);
+        else
+            snprintf(out, 13, "list end");
+    }
+
     void inspectSave(Device &dev, const SaveInfo &save)
     {
         static uint8_t data[MaxTransferSize];
@@ -169,108 +187,240 @@ namespace Ui
         waitFor(Button::B);
     }
 
+    /// Diagnose results, one per listed entry; shared by the diagnose and fix screens.
+    static struct
+    {
+        SaveInfo saves[256];
+        bool dup[256];
+        const char *state[256];
+        int8_t bios[256]; ///< StoreResult of the BIOS read, -1 not tried.
+        bool problem[256];
+        char why[256][13];
+        uint32_t block[256]; ///< First block on the device, 0 when the raw scan didn't see it.
+        RepairAction action[256];
+        bool canDelete[256]; ///< Raw delete on RAM; on flash only the BIOS delete, which reaches the first entry of a name.
+        bool del[256];       ///< Chosen for deletion on the fix screen.
+    } diag;
+
+    static const char *actionText(int i)
+    {
+        return !diag.canDelete[i] && diag.action[i] == RepairAction::Delete ? "can't on flash"
+               : diag.del[i]                                                ? "delete"
+               : diag.action[i] == RepairAction::Recover                    ? "keep, intact"
+                                                                            : "keep";
+    }
+
+    /// The fix screen: the entries with a problem and what to do with each. True when something was deleted.
+    static bool fixEntries(Device &dev, RawBackup &raw, int n)
+    {
+        static int rows[256];
+        const int Rows = 15;
+        int m = 0, cur = 0, top = 0;
+        char line[41];
+        for (int i = 0; i < n; i++)
+            if (diag.problem[i] || diag.action[i] != RepairAction::Keep)
+                rows[m++] = i;
+
+        SRL::Debug::PrintClearScreen();
+        SRL::Debug::Print(1, 1, "Fix %s", dev.name);
+        setColor(Grey);
+        SRL::Debug::Print(1, 3, " Save        State  Action");
+        SRL::Debug::Print(1, 20, "Delete clears the entry's in-use bit");
+        SRL::Debug::Print(1, 21, "like the BIOS; other saves stay safe.");
+        SRL::Debug::Print(1, 22, "Copy what you want to keep first.");
+        SRL::Debug::Print(1, 27, "A toggle  C apply  B cancel");
+        setColor(White);
+        while (true)
+        {
+            int count = 0;
+            for (int i = 0; i < n; i++)
+                count += diag.del[i];
+            top = cur < top ? cur : cur >= top + Rows ? cur - Rows + 1 : top;
+            for (int r = 0; r < Rows; r++)
+            {
+                int k = top + r;
+                SRL::Debug::PrintClearLine((uint8_t)(4 + r));
+                if (k >= m)
+                    continue;
+                int i = rows[k];
+                char name[12];
+                printable(name, (const uint8_t *)diag.saves[i].name, 11);
+                snprintf(line, sizeof line, "%c%-11s %-6s %s", k == cur ? '>' : ' ', name, diag.state[i], actionText(i));
+                setColor(k == cur ? Yellow : diag.del[i] ? Red : Green);
+                SRL::Debug::Print(1, (uint8_t)(4 + r), line);
+            }
+            setColor(White);
+            snprintf(line, sizeof line, "%d entr%s to delete  ", count, count == 1 ? "y" : "ies");
+            SRL::Debug::Print(1, 25, line);
+            waitFrame();
+            if (pressed(Button::Up) && cur > 0)
+                cur--;
+            if (pressed(Button::Down) && cur < m - 1)
+                cur++;
+            if (pressed(Button::A) && m > 0 && diag.canDelete[rows[cur]])
+                diag.del[rows[cur]] = !diag.del[rows[cur]];
+            if (pressed(Button::B))
+                return false;
+            if (pressed(Button::C) && count > 0)
+            {
+                snprintf(line, sizeof line, "Delete %d entr%s?", count, count == 1 ? "y" : "ies");
+                if (!confirm(line))
+                {
+                    SRL::Debug::PrintClearLine(23);
+                    continue;
+                }
+                int failed = 0;
+                for (int i = 0; i < n; i++)
+                {
+                    if (!diag.del[i])
+                        continue;
+                    if (rawWritable(dev))
+                    {
+                        RawEntry e = {};
+                        e.block = diag.block[i];
+                        raw.remove(e);
+                    }
+                    else
+                        failed += dev.store->remove(diag.saves[i].name) != StoreResult::Ok;
+                }
+                dev.store->refresh(); // the BIOS library must re-read the directory
+                clearBody();
+                snprintf(line, sizeof line, "Deleted %d entr%s", count - failed, count - failed == 1 ? "y" : "ies");
+                SRL::Debug::Print(1, 5, line);
+                if (failed)
+                {
+                    setColor(Red);
+                    SRL::Debug::Print(1, 6, "%d refused by the BIOS", failed);
+                }
+                setColor(Grey);
+                SRL::Debug::Print(1, 27, "B = back");
+                setColor(White);
+                waitFor(Button::B);
+                return true;
+            }
+        }
+    }
+
     void runDiagnose(Device &dev)
     {
-        static SaveInfo saves[256];
-        static bool dup[256];
-        static const char *state[256];
-        static int8_t bios[256]; // StoreResult of the BIOS read, -1 not tried
-        static bool problem[256];
         static uint8_t data[MaxTransferSize];
         const int Rows = 18;
         StoreStats st;
         char line[41];
 
-        SRL::Debug::PrintClearScreen();
-        SRL::Debug::Print(1, 1, "Diagnose %s", dev.name);
-        if (dev.store->stats(st) != StoreResult::Ok)
-        {
-            SRL::Debug::Print(1, 3, "The device is not formatted");
-            setColor(Grey);
-            SRL::Debug::Print(1, 27, "B = back");
-            setColor(White);
-            return waitFor(Button::B);
-        }
-        int n = dev.store->list("", saves, 256);
-        n = n < 256 ? n : 256;
-        findDuplicates(saves, n, dup);
-        RawBackup raw(*dev.raw, st.totalBlocks, st.blockSize);
-        int problems = 0;
-        uint32_t listed = 0;
-        for (int i = 0; i < n; i++)
-        {
-            SRL::Debug::Print(1, 3, "Checking %d of %d", i + 1, n);
-            waitFrame();
-            listed += saves[i].blocks;
-            // the k-th listed entry of a name is its k-th entry on the blocks: both lists run in block order
-            int k = 0;
-            for (int j = 0; j < i; j++)
-                k += strcmp(saves[j].name, saves[i].name) == 0;
-            RawEntry e[8];
-            int found = raw.find(saves[i].name, e, 8);
-            state[i] = k < found && k < 8 ? entryState(e[k]) : "unseen";
-            bios[i] = -1;
-            if (!dup[i] && saves[i].size <= MaxTransferSize)
-                bios[i] = (int8_t)dev.store->read(saves[i].name, data);
-            problem[i] = dup[i] || bios[i] > 0 || !(k < found && k < 8 && e[k].intact());
-            problems += problem[i];
-        }
-
-        uint32_t used = st.totalBlocks - 2 - st.freeBlocks; // blocks 0 and 1 hold the format header
-        int cur = 0, top = 0;
-        while (true)
+        while (true) // checks again after a fix
         {
             SRL::Debug::PrintClearScreen();
             SRL::Debug::Print(1, 1, "Diagnose %s", dev.name);
-            setColor(problems ? Red : Green);
-            snprintf(line, sizeof line, "%d of %d entries have problems", problems, n);
-            SRL::Debug::Print(1, 2, line);
-            setColor(used == listed ? Green : Red);
-            snprintf(line, sizeof line, used == listed ? "Blocks: %u used, as listed" : "Blocks: BIOS %u used, list %u",
-                     (unsigned)used, (unsigned)listed);
-            SRL::Debug::Print(1, 3, line);
-            setColor(Grey);
-            SRL::Debug::Print(1, 5, " Save        BIOS   State");
-            SRL::Debug::Print(1, 25, "BIOS: read result, - = duplicate");
-            SRL::Debug::Print(1, 27, "Up/Down L/R  A inspect  B back");
-            setColor(White);
-
-            while (true)
+            if (dev.store->stats(st) != StoreResult::Ok)
             {
-                top = cur < top ? cur : cur >= top + Rows ? cur - Rows + 1 : top;
-                for (int r = 0; r < Rows; r++)
-                {
-                    int i = top + r;
-                    SRL::Debug::PrintClearLine((uint8_t)(6 + r));
-                    if (i >= n)
-                        continue;
-                    char name[12], result[7];
-                    printable(name, (const uint8_t *)saves[i].name, 11);
-                    if (bios[i] < 0)
-                        snprintf(result, sizeof result, "%s", dup[i] ? "-" : "big");
-                    else
-                        snprintf(result, sizeof result, bios[i] ? "err %d" : "ok", bios[i]);
-                    snprintf(line, sizeof line, "%c%-11s %-6s %s%s", i == cur ? '>' : ' ', name, result, state[i],
-                             dup[i] ? " dup" : "");
-                    setColor(i == cur ? Yellow : problem[i] ? Red : White);
-                    SRL::Debug::Print(1, (uint8_t)(6 + r), line);
-                }
+                SRL::Debug::Print(1, 3, "The device is not formatted");
+                setColor(Grey);
+                SRL::Debug::Print(1, 27, "B = back");
                 setColor(White);
+                return waitFor(Button::B);
+            }
+            int n = dev.store->list("", diag.saves, 256);
+            n = n < 256 ? n : 256;
+            findDuplicates(diag.saves, n, diag.dup);
+            sortByName(diag.saves, diag.dup, n); // stable: the k-th entry of a name stays its k-th on the blocks
+            RawBackup raw(*dev.raw, st.totalBlocks, st.blockSize);
+            int problems = 0;
+            uint32_t listed = 0;
+            for (int i = 0; i < n; i++)
+            {
+                SRL::Debug::Print(1, 3, "Checking %d of %d", i + 1, n);
                 waitFrame();
-                if (pressed(Button::Up) && cur > 0)
-                    cur--;
-                if (pressed(Button::Down) && cur < n - 1)
-                    cur++;
-                if (pressed(Button::L))
-                    cur = cur > Rows ? cur - Rows : 0;
-                if (pressed(Button::R))
-                    cur = cur + Rows < n ? cur + Rows : (n > 0 ? n - 1 : 0);
-                if (pressed(Button::B))
-                    return;
-                if (pressed(Button::A) && n > 0)
+                listed += diag.saves[i].blocks;
+                // the k-th listed entry of a name is its k-th entry on the blocks: both lists run in block order
+                int k = 0;
+                for (int j = 0; j < i; j++)
+                    k += strcmp(diag.saves[j].name, diag.saves[i].name) == 0;
+                RawEntry e[8];
+                RepairAction actions[8];
+                int found = raw.find(diag.saves[i].name, e, 8);
+                found = found < 8 ? found : 8;
+                planRepair(raw, e, found, actions);
+                bool seen = k < found;
+                diag.state[i] = seen ? entryState(e[k]) : "unseen";
+                diag.why[i][0] = 0;
+                if (seen)
+                    shortReason(e[k], diag.why[i]);
+                diag.block[i] = seen ? e[k].block : 0;
+                diag.action[i] = seen ? actions[k] : RepairAction::Keep;
+                diag.canDelete[i] = seen && (rawWritable(dev) || !diag.dup[i]);
+                diag.del[i] = diag.canDelete[i] && diag.action[i] == RepairAction::Delete;
+                diag.bios[i] = -1;
+                if (!diag.dup[i] && diag.saves[i].size <= MaxTransferSize)
+                    diag.bios[i] = (int8_t)dev.store->read(diag.saves[i].name, data);
+                diag.problem[i] = diag.dup[i] || diag.bios[i] > 0 || !(seen && e[k].intact());
+                problems += diag.problem[i];
+            }
+
+            uint32_t used = st.totalBlocks - 2 - st.freeBlocks; // blocks 0 and 1 hold the format header
+            int cur = 0, top = 0;
+            bool recheck = false;
+            while (!recheck)
+            {
+                SRL::Debug::PrintClearScreen();
+                SRL::Debug::Print(1, 1, "Diagnose %s", dev.name);
+                setColor(problems ? Red : Green);
+                snprintf(line, sizeof line, "%d of %d entries have problems", problems, n);
+                SRL::Debug::Print(1, 2, line);
+                setColor(used == listed ? Green : Red);
+                snprintf(line, sizeof line, used == listed ? "Blocks: %u used, as listed" : "Blocks: BIOS %u used, list %u",
+                         (unsigned)used, (unsigned)listed);
+                SRL::Debug::Print(1, 3, line);
+                setColor(Grey);
+                SRL::Debug::Print(1, 5, " Save        BIOS   State  Why");
+                SRL::Debug::Print(1, 24, "BIOS: read result, - = duplicate");
+                SRL::Debug::Print(1, 25, "Why: ->save n = links to a save's");
+                SRL::Debug::Print(1, 26, "block, len found/needed, w/ = shares");
+                SRL::Debug::Print(1, 27, problems ? "Up/Down L/R A inspect C fix B back" : "Up/Down L/R  A inspect  B back");
+                setColor(White);
+
+                while (true)
                 {
-                    inspectSave(dev, saves[cur]);
-                    break; // redraw the page
+                    top = cur < top ? cur : cur >= top + Rows ? cur - Rows + 1 : top;
+                    for (int r = 0; r < Rows; r++)
+                    {
+                        int i = top + r;
+                        SRL::Debug::PrintClearLine((uint8_t)(6 + r));
+                        if (i >= n)
+                            continue;
+                        char name[12], result[7];
+                        printable(name, (const uint8_t *)diag.saves[i].name, 11);
+                        if (diag.bios[i] < 0)
+                            snprintf(result, sizeof result, "%s", diag.dup[i] ? "-" : "big");
+                        else
+                            snprintf(result, sizeof result, diag.bios[i] ? "err %d" : "ok", diag.bios[i]);
+                        snprintf(line, sizeof line, "%c%-11s %-6s %-6s %s", i == cur ? '>' : ' ', name, result, diag.state[i],
+                                 diag.dup[i] ? "dup" : diag.why[i]);
+                        setColor(i == cur ? Yellow : diag.problem[i] ? Red : White);
+                        SRL::Debug::Print(1, (uint8_t)(6 + r), line);
+                    }
+                    setColor(White);
+                    waitFrame();
+                    if (pressed(Button::Up) && cur > 0)
+                        cur--;
+                    if (pressed(Button::Down) && cur < n - 1)
+                        cur++;
+                    if (pressed(Button::L))
+                        cur = cur > Rows ? cur - Rows : 0;
+                    if (pressed(Button::R))
+                        cur = cur + Rows < n ? cur + Rows : (n > 0 ? n - 1 : 0);
+                    if (pressed(Button::B))
+                        return;
+                    if (pressed(Button::A) && n > 0)
+                    {
+                        inspectSave(dev, diag.saves[cur]);
+                        break; // redraw the page
+                    }
+                    if (pressed(Button::C) && problems > 0)
+                    {
+                        recheck = fixEntries(dev, raw, n);
+                        break;
+                    }
                 }
             }
         }

@@ -28,7 +28,10 @@ namespace Ui
     /** @brief A pad button. */
     using Button = SRL::Input::Digital::Button;
 
-    /** @brief Load the colour palettes. Call once after SRL::Core::Initialize. */
+    /** @brief SRL font slot holding the katakana. */
+    static const uint8_t KanaFont = 1;
+
+    /** @brief Load the colour palettes and the katakana font. Call once after SRL::Core::Initialize. */
     void initColors();
     /** @brief Colour of the next printed text. @param color A Color. */
     void setColor(uint8_t color);
@@ -48,7 +51,18 @@ namespace Ui
     void clearBody();
 
     /**
-     * @brief Copy a name or comment for printing.
+     * @brief Print a name or comment, katakana included (bytes 0xA1 to 0xDF, half-width katakana).
+     *
+     * Stops at NUL; other bytes outside ASCII print as '?'.
+     * @param x   Column.
+     * @param y   Row.
+     * @param in  Source bytes.
+     * @param max Most bytes to print.
+     */
+    void printText(uint8_t x, uint8_t y, const uint8_t *in, int max);
+
+    /**
+     * @brief Copy a name or comment for printing in a single line of ASCII.
      *
      * Stops at NUL; bytes the font lacks (katakana) become '?'.
      * @param[out] out Buffer of max + 1 bytes.

@@ -253,6 +253,15 @@ int main()
     findDuplicates(list, 4, dup);
     assert(!dup[0] && !dup[1] && dup[2] && dup[3]);
 
+    // sorting by name keeps same-name entries in device order, with their flags
+    SaveInfo sorted[5] = {save("C", 1), save("A", 2), save("B", 1), save("A", 1), save("A", 3)};
+    bool sdup[5];
+    findDuplicates(sorted, 5, sdup);
+    sortByName(sorted, sdup, 5);
+    assert(strcmp(sorted[0].name, "A") == 0 && sorted[0].size == 2 && !sdup[0]);
+    assert(sorted[1].size == 1 && sdup[1] && sorted[2].size == 3 && sdup[2]);
+    assert(strcmp(sorted[3].name, "B") == 0 && strcmp(sorted[4].name, "C") == 0 && !sdup[3] && !sdup[4]);
+
     // placeholders: SRAM cart (same blocks as measured in Mednafen), flash cart, internal memory
     checkReservation(1024, 512, 512 * 1024, {9, 21}, {{"BAD_BLK0018", range(17, 19)}, {"BAD_BLK0042", range(41, 43)}});
     checkReservation(2048, 256, 512 * 1024, {9, 21}, {{"BAD_BLK0036", range(35, 39)}, {"BAD_BLK0084", range(83, 87)}});
@@ -337,6 +346,20 @@ int main()
         assert(raw.find("BROKEN2", e, 8) == 2 && !e[0].chainOk && !e[1].chainOk);
         assert(strcmp(e[0].chainError, "link to a save") == 0 && e[0].badLink == 2 && e[1].badLink == 10);
         assert(planDuplicates(raw, e, 2).verdict == DuplicateVerdict::NoneIntact);
+
+        // repair: delete the damaged and redundant entries, keep the intact one
+        RepairAction a[8];
+        planRepair(raw, e, 2, a);
+        assert(a[0] == RepairAction::Delete && a[1] == RepairAction::Delete);
+        raw.find("ACC_SFTM_01", e, 8);
+        planRepair(raw, e, 2, a);
+        assert(a[0] == RepairAction::Delete && a[1] == RepairAction::Recover);
+        raw.find("DUPE", e, 8);
+        planRepair(raw, e, 2, a);
+        assert(a[0] == RepairAction::Keep && a[1] == RepairAction::Delete);
+        raw.find("GOOD_SAVE", e, 8);
+        planRepair(raw, e, 1, a);
+        assert(a[0] == RepairAction::Keep);
 
         // recovery picks the intact version
         RawSaveRecovery recovery(raw);

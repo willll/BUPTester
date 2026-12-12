@@ -142,6 +142,25 @@ struct DuplicatePlan
  */
 DuplicatePlan planDuplicates(RawBackup &raw, const RawEntry *entries, int n);
 
+/** @brief What a repair does with one entry. */
+enum class RepairAction : uint8_t
+{
+    Keep,    ///< Left as it is.
+    Recover, ///< Kept, and becomes the entry the BIOS reads once the entries before it are deleted.
+    Delete,  ///< Damaged, or a redundant copy.
+};
+
+/**
+ * @brief Decide what to do with each entry of one name.
+ *
+ * Keeps the planDuplicates() choice and deletes the others; when no entry is intact, all are deleted.
+ * @param raw          Device the entries come from.
+ * @param entries      Entries from RawBackup::find(), in block order.
+ * @param n            Number of entries.
+ * @param[out] actions One action per entry.
+ */
+void planRepair(RawBackup &raw, const RawEntry *entries, int n, RepairAction *actions);
+
 /** @brief Reads a save the BIOS refuses by picking its intact version from the raw blocks. */
 class RawSaveRecovery final : public SaveRecovery
 {

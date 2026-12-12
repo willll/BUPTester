@@ -34,6 +34,16 @@ SaveDate decodeDate(uint32_t minutes);
  */
 void findDuplicates(const SaveInfo *saves, int n, bool *dup);
 
+/**
+ * @brief Sort saves by name, keeping same-name entries in device order (the BIOS uses the first).
+ *
+ * Call after findDuplicates(): the flags move with their saves.
+ * @param[in,out] saves Entries.
+ * @param[in,out] dup   Their duplicate flags.
+ * @param n             Number of entries.
+ */
+void sortByName(SaveInfo *saves, bool *dup, int n);
+
 /** @brief Answer to "replace the save with the same name?". */
 enum class ReplaceAnswer
 {

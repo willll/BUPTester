@@ -29,6 +29,23 @@ SaveDate decodeDate(uint32_t minutes)
     return d;
 }
 
+void sortByName(SaveInfo *saves, bool *dup, int n)
+{
+    for (int i = 1; i < n; i++) // insertion sort: stable, and lists are short
+    {
+        SaveInfo s = saves[i];
+        bool d = dup[i];
+        int j = i;
+        for (; j > 0 && strcmp(saves[j - 1].name, s.name) > 0; j--)
+        {
+            saves[j] = saves[j - 1];
+            dup[j] = dup[j - 1];
+        }
+        saves[j] = s;
+        dup[j] = d;
+    }
+}
+
 void findDuplicates(const SaveInfo *saves, int n, bool *dup)
 {
     for (int i = 0; i < n; i++)

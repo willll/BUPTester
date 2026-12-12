@@ -75,7 +75,7 @@ Burn `BUPTEST.cue`/`.bin` to a CD-R, or copy them to an optical drive emulator. 
 
 ## Usage
 
-The main screen is a two-panel save manager, in the style of Norton Commander: the internal memory on the left, the cartridge on the right. Each panel lists the saves with their size in blocks, and the free block count. The bottom lines show the comment, size and date of the save under the cursor, and the result of the last operation.
+The main screen is a two-panel save manager, in the style of Norton Commander: the internal memory on the left, the cartridge on the right. Each panel lists the saves sorted by name, with their size in blocks, and the free block count. Entries sharing a name stay in device order, so the one the BIOS uses comes first. The bottom lines show the comment, size and date of the save under the cursor, and the result of the last operation. Comments written in half-width katakana are shown with katakana glyphs taken from the free [Misaki font](https://littlelimit.net/misaki.htm) (8×8, by Num Kadoma).
 
 | Button | Action |
 |---|---|
@@ -123,9 +123,16 @@ Copy what you can to the other device before cleaning up.
 - **Diagnose saves** checks every save on the device and lists them, problems in red. It changes nothing. For each entry it shows:
   - the BIOS read result (`ok`, `err 8`, `-` for a duplicate the BIOS can't address);
   - the state of its block chain read directly from the memory (`intact`, `shared`, `reused`, `broken`; see the table above);
-  - `dup` for later entries of a name.
+  - `dup` for later entries of a name, otherwise why the chain is broken: `->save n` (its block list points at block n, the first block of another save), `len found/needed` (too few or too many blocks), `->n range`, `repeat n`; or `w/ NAME` when it shares blocks with another save.
 
   The BIOS can read a save as `ok` whose block list is broken, so the chain state matters too. The second line compares the blocks the BIOS counts as used with the blocks of the saves it lists; when they differ, some saves' blocks look free to the BIOS and a new save could overwrite them. A on a line opens Inspect for that save.
+
+  **C = fix** lists the entries with a problem and what it proposes for each:
+  - `keep, intact`: the name's intact entry. The entries before it are deleted, so the BIOS reads this one again (recovered).
+  - `delete`: a damaged entry with no intact copy, or a redundant copy.
+  - `keep`: left alone, e.g. a save the BIOS refuses but whose chain looks intact.
+
+  A toggles an entry, C applies after a confirmation, and the page checks the device again. Deleting clears the entry's "in use" bit, exactly like the BIOS delete, so blocks it shares with other saves stay theirs. On flash cartridges only the first entry of a name can be deleted (through the BIOS). Copy anything you want to keep to the other device first: a save the BIOS still reads may be worth trying in its game even when its chain is broken.
 - **Inspect** *save* (first item, for the save under the cursor) shows the BIOS read result and, for each entry with that name, its block chain: how many blocks its size needs and how many were found, what breaks the chain, and which other save shares its blocks. It changes nothing.
 - **Clean up duplicates** resolves saves listed more than once (see above). Not shown for flash cartridges.
 - **Device details** is the same page as X.

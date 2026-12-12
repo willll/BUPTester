@@ -191,6 +191,13 @@ DuplicatePlan planDuplicates(RawBackup &raw, const RawEntry *entries, int n)
     return {DuplicateVerdict::NewestIntact, keep};
 }
 
+void planRepair(RawBackup &raw, const RawEntry *entries, int n, RepairAction *actions)
+{
+    int keep = n ? planDuplicates(raw, entries, n).keep : -1;
+    for (int i = 0; i < n; i++)
+        actions[i] = i != keep ? RepairAction::Delete : i > 0 ? RepairAction::Recover : RepairAction::Keep;
+}
+
 bool RawSaveRecovery::recover(const char *name, SaveInfo &info, uint8_t *data, uint32_t max)
 {
     RawEntry entries[8];
