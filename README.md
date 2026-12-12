@@ -1,8 +1,8 @@
 # BUPTester
 
-A memtest-style checker for Sega Saturn backup memory. It tests the **internal backup RAM** and **backup cartridges** (4, 8, 16 and 32 Mbit) byte by byte, shows a map of good and bad zones, and then reformats the device so games can use it again.
+A memtest-style checker for Sega Saturn backup memory. It tests the **internal backup RAM** and **backup cartridges**: SRAM cartridges (4, 8, 16 and 32 Mbit) and the flash-based Sega Power Memory. It shows a map of good and bad zones, then reformats the device so games can use it again, and keeps games away from the bad zones it found.
 
-The BIOS backup library (BUP) works at the save-file level, so it can't tell you which bytes of the chip are bad. BUPTester accesses the memory directly. It uses BUP only for the final format, so the result is laid out exactly the way games expect.
+The BIOS backup library (BUP) works at the save-file level, so it can't tell you which bytes of the chip are bad. BUPTester accesses the memory directly. It uses BUP for the final format and for the bad-block placeholders, so the result is laid out exactly the way games expect.
 
 > **Warning: the test is destructive.** It erases every save on the device you pick. Copy any saves you want to keep to another device first, for example with the BIOS memory manager.
 
@@ -30,7 +30,7 @@ The build writes these files to `BuildDrop/`:
 
 ### Checking the test logic on a PC
 
-The pattern engine (`src/memtest.c`) is plain C. The PC test runs it against simulated memory with injected faults (a stuck bit, coupling between two cells, a dead address line) and checks that exactly the right cells are flagged:
+The pattern engine (`src/memtest.c`) is plain C. The PC test runs it against simulated memory with injected faults (a stuck bit, coupling between two cells, a dead address line), for both the RAM and the flash test, and checks that exactly the right cells are flagged:
 
 ```sh
 make -C tests
@@ -40,7 +40,7 @@ make -C tests
 
 ### Mednafen
 
-Enable an emulated backup cartridge to test the cartridge path:
+Enable an emulated backup cartridge to test the cartridge path (Mednafen emulates the SRAM cartridge, ID `0x21`, not the flash Power Memory):
 
 ```sh
 mednafen -ss.cart backup BuildDrop/BUPTEST.cue
@@ -54,7 +54,7 @@ Burn `BUPTEST.cue`/`.bin` to a CD-R, or copy them to an optical drive emulator. 
 
 ## Usage
 
-1. **Pick a device.** Use Up/Down, then press START. The menu lists the internal memory and, if one is detected, the backup cartridge with its size.
+1. **Pick a device.** Use Up/Down, then press START. The menu lists the internal memory and, if one is detected, the backup cartridge with its size (`flash` for a Power Memory). Press **X** to see the selected device's details first (see below).
 2. **Confirm.** The warning screen names the device that will be erased. Hold **A + C** to start. Press **B** to go back.
 3. **Wait for the test.** The top lines show the current pattern, progress, and the error count. The map below has 512 cells, and each cell covers 1/512 of the device:
 
@@ -66,12 +66,30 @@ Burn `BUPTEST.cue`/`.bin` to a CD-R, or copy them to an optical drive emulator. 
 
    The line under the map gives the size of one cell: 64 bytes for internal memory, 1 KB for a 4 Mbit cartridge, up to 8 KB for a 32 Mbit cartridge.
 4. **Read the result.** You get **PASS** (no errors) or **FAIL**.
-5. **Format.** Press START to format the device. The screen then shows the format result and the free block count reported by the BIOS. If the test found bad cells, a warning says saves on this device may get corrupted.
-6. Press START to go back to the menu.
+5. **Format.** Press START to format the device. The screen then shows the format result and the free block count reported by the BIOS.
+6. **Bad blocks are reserved.** If the test found bad cells, the tester then creates a placeholder save named `BAD_BLKnnnn` (comment `DO NOT DEL`) over each bad area, so games never store data there. `nnnn` is the first bad block. The screen shows how many blocks were reserved, or an error in red if they could not be (more than 32 bad cells, or a bad format header in cell 0).
+7. Press START to go back to the menu.
 
-The internal memory test takes a few seconds. A 4 Mbit cartridge takes about two minutes, and larger cartridges take proportionally longer.
+The internal memory test takes a few seconds. A 4 Mbit SRAM cartridge takes about two minutes, and larger cartridges take proportionally longer. The flash test makes 4 programming passes of about 20 to 40 seconds each.
+
+### Device details (X)
+
+On the menu, **X** shows what the hardware and the BIOS report for the selected device, and **B** goes back:
+
+- type (internal SRAM, SRAM cartridge, or flash with its Atmel chip), size, cartridge ID, flash sector size;
+- format state, block size, free and total blocks;
+- number of saves, split into game saves and `BAD_BLK` placeholders;
+- the failed blocks reserved by an earlier run, read back from the `BAD_BLK` placeholders.
+
+### Keeping bad blocks out of use
+
+The Saturn backup format has no bad-block table, so the placeholders are ordinary saves. They stay as long as nobody deletes them or formats the device with another tool, such as the BIOS memory manager or a game. If that happens, run BUPTester on the device again: it re-tests, re-formats and recreates them.
+
+Each placeholder starts on the good block just before a bad area, so its directory entry is on good memory, and covers the bad blocks with data only. A bad cell costs its blocks plus one good block (about 1.25 KB per bad cell on a Power Memory).
 
 ## What is tested
+
+### Internal memory and SRAM cartridges
 
 Every pattern runs over the whole device. Most are written in full first, then read back.
 
@@ -81,11 +99,19 @@ Every pattern runs over the whole device. Most are written in full first, then r
 | March C- with data backgrounds `00`, `55`, `33`, `0F` | Stuck bits, transition faults, coupling between cells and between bits of the same byte |
 | Pseudo-random, then its inverse | Data-dependent faults the regular patterns miss |
 
-The tester detects backup memory from the cartridge ID byte (`0x21` to `0x24`). Backup data is on the odd bytes only, for both internal memory (`0x00180001`) and cartridges (`0x04000001`).
+### Flash cartridges (Sega Power Memory)
+
+The Power Memory (670-5847) reports cartridge ID `0x01` and uses an Atmel AT29C040A flash chip, not SRAM (the BIOS also supports the AT29C040, with 512-byte sectors). Flash is written a whole sector (256 or 512 bytes) at a time, each write takes about 10 ms, and each sector only survives a limited number of rewrites. A per-byte March test would damage it and could not work. The flash test instead programs every sector with 4 patterns (address, its inverse, pseudo-random, its inverse) and reads each one back. It loads each sector in one burst with interrupts masked, like the BIOS, and waits for the chip to finish by polling bit 7. A sector that never finishes counts as bad. Each sector is rewritten only 4 times per run.
+
+### Detection
+
+The tester reads the cartridge ID byte at `0x24FFFFFF` and decodes it like the BIOS: `0x21` to `0x24` are 4 to 32 Mbit SRAM, and `0x01` is 4 Mbit flash, whose chip ID (and so sector size) is read with the Atmel product-ID command sequence. If the BIOS sees a cartridge with any other ID, the menu lists it with a `?` and you choose its size with Left/Right. Backup data is on the odd bytes only, for both internal memory (`0x00180001`) and cartridges (`0x04000001`).
 
 ## Limitations
 
 - Floppy drive backup memory is not supported.
 - The test makes one pass and does not loop.
 - It does not check that data survives a power-off, so a weak cartridge battery is not detected.
+- Bad cells are known per map cell, so a placeholder reserves the whole cell, not only the failing bytes.
+- Mednafen cannot run the flash test; it was checked on a real Saturn with a Power Memory cartridge.
 - Saves are not backed up before the test.

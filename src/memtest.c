@@ -16,6 +16,7 @@ void mt_init(mt_dev *d, volatile uint8_t *base, uint32_t size, uint32_t stride, 
     d->base = base;
     d->size = size;
     d->stride = stride;
+    d->sector = 0;
     d->cell_size = size / MT_CELLS;
     d->errors = 0;
     d->bad_cells = 0;
@@ -48,6 +49,17 @@ static uint8_t gen(int src, uint8_t bg, uint32_t i)
     }
 }
 
+static void mark_bad(mt_dev *d, uint32_t i)
+{
+    uint32_t c = i / d->cell_size;
+    d->errors++;
+    if (!d->bad[c])
+    {
+        d->bad[c] = 1;
+        d->bad_cells++;
+    }
+}
+
 /* One march element: walk the device up or down, applying ops ("w0", "r0w1", ...) to each byte. */
 static void sweep(mt_dev *d, int down, int src, uint8_t bg, const char *ops)
 {
@@ -69,15 +81,7 @@ static void sweep(mt_dev *d, int down, int src, uint8_t bg, const char *ops)
             if (op[0] == 'w')
                 MT_WR(d, i, v);
             else if ((uint8_t)MT_RD(d, i) != v)
-            {
-                uint32_t c = i / d->cell_size;
-                d->errors++;
-                if (!d->bad[c])
-                {
-                    d->bad[c] = 1;
-                    d->bad_cells++;
-                }
-            }
+                mark_bad(d, i);
         }
     }
 }
@@ -114,4 +118,53 @@ void mt_run(mt_dev *d)
     march_c(d, "March 33 ", 0x33);
     march_c(d, "March 0F ", 0x0F);
     fill_verify(d, "Random   ", SRC_RAND);
+}
+
+/* Flash: program every sector with the pattern (inverted if inv). Each sector is loaded in one burst with
+   interrupts masked, as the BIOS does: the chip starts programming once bytes stop arriving (byte load
+   cycle < 150 us), and any byte of the sector not loaded becomes FF. Completion is detected by data
+   polling: bit 7 of the last byte loaded reads inverted until programming is done. */
+static void flash_program(mt_dev *d, int src, uint8_t inv)
+{
+    uint32_t s, i, t, last, tick_mask = d->cell_size * TICK_CELLS - 1;
+    uint32_t sr;
+    uint8_t v = 0;
+
+    d->step++;
+    for (s = 0; s < d->size; s += d->sector)
+    {
+        if ((s & tick_mask) == 0 && d->tick)
+        {
+            d->pos = s;
+            d->tick(d);
+        }
+        sr = mt_irq_off();
+        for (i = s; i < s + d->sector; i++)
+        {
+            v = gen(src, 0, i) ^ inv;
+            MT_WR(d, i, v);
+        }
+        mt_irq_restore(sr);
+        last = s + d->sector - 1;
+        for (t = 0; t < MT_FLASH_POLL_MAX && (uint8_t)MT_RD(d, last) != v; t++)
+            ;
+        if (t == MT_FLASH_POLL_MAX)
+            mark_bad(d, last); /* never finished: the sector cannot be programmed */
+    }
+}
+
+void mt_run_flash(mt_dev *d)
+{
+    d->step = 0;
+    d->steps = 4 * 2;
+    d->name = "Address  ";
+    flash_program(d, SRC_ADDR, 0x00);
+    sweep(d, 0, SRC_ADDR, 0, "r0");
+    flash_program(d, SRC_ADDR, 0xFF);
+    sweep(d, 0, SRC_ADDR, 0, "r1");
+    d->name = "Random   ";
+    flash_program(d, SRC_RAND, 0x00);
+    sweep(d, 0, SRC_RAND, 0, "r0");
+    flash_program(d, SRC_RAND, 0xFF);
+    sweep(d, 0, SRC_RAND, 0, "r1");
 }

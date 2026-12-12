@@ -65,6 +65,23 @@ int main(void)
     for (c = 0; c < MT_CELLS; c++)
         assert(d.bad[c]);
 
+    /* flash path: sector programming + verify, clean and with a stuck bit */
+    fault = F_NONE;
+    mem = malloc(512 * 1024 * 2);
+    mt_init(&d, mem, 512 * 1024, 2, tick);
+    d.sector = 256;
+    mt_run_flash(&d);
+    assert(d.step == d.steps && d.errors == 0 && d.bad_cells == 0);
+    free(mem);
+    fault = F_STUCK;
+    victim = 70000;
+    mem = malloc(512 * 1024 * 2);
+    mt_init(&d, mem, 512 * 1024, 2, tick);
+    d.sector = 512;
+    mt_run_flash(&d);
+    assert(d.bad_cells == 1 && d.bad[victim / d.cell_size]);
+    free(mem);
+
     puts("host_test: OK");
     return 0;
 }
