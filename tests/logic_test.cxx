@@ -325,6 +325,8 @@ int main()
 
         assert(raw.find("ACC_SFTM_01", e, 8) == 2 && e[0].block == 6 && e[1].block == 10);
         assert(e[0].chainOk && e[0].overwritten && !e[0].intact() && e[1].intact() && e[1].info.blocks == 35);
+        assert(strcmp(e[0].sharedWith, "GOOD_SAVE") == 0 && e[0].sharedBlocks == 1 && e[0].sharedDate == 300);
+        assert(e[1].needed == 35 && !e[1].chainError && !e[1].sharedWith[0]);
         DuplicatePlan plan = planDuplicates(raw, e, 2);
         assert(plan.verdict == DuplicateVerdict::OneIntact && plan.keep == 1);
 
@@ -333,6 +335,7 @@ int main()
         assert(plan.verdict == DuplicateVerdict::Identical && plan.keep == 0);
 
         assert(raw.find("BROKEN2", e, 8) == 2 && !e[0].chainOk && !e[1].chainOk);
+        assert(strcmp(e[0].chainError, "link to a save") == 0 && e[0].badLink == 2 && e[1].badLink == 10);
         assert(planDuplicates(raw, e, 2).verdict == DuplicateVerdict::NoneIntact);
 
         // recovery picks the intact version

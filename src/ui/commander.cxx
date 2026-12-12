@@ -324,11 +324,14 @@ namespace Ui
                 if (!p.dev)
                     return setMessage(Grey, "No cartridge in this panel");
                 Device &dev = *p.dev;
-                enum Item { Check, Format, Duplicates, Details, Size, Back };
-                static const char *const labels[] = {"Check memory (test, erases saves)", "Format (keeps BAD_BLK)",
-                                                     "Clean up duplicates", "Device details", "", "Back"};
-                Item items[6];
+                enum Item { Inspect, Diagnose, Check, Format, Duplicates, Details, Size, Back };
+                static const char *const labels[] = {"", "Diagnose saves (find corrupted)", "Check memory (test, erases saves)",
+                                                     "Format (keeps BAD_BLK)", "Clean up duplicates", "Device details", "", "Back"};
+                Item items[8];
                 int n = 0;
+                if (p.cur < p.n)
+                    items[n++] = Inspect;
+                items[n++] = Diagnose;
                 items[n++] = Check;
                 items[n++] = Format;
                 if (rawWritable(dev))
@@ -346,7 +349,9 @@ namespace Ui
                     for (int i = 0; i < n; i++)
                     {
                         char line[41];
-                        if (items[i] == Size)
+                        if (items[i] == Inspect)
+                            snprintf(line, sizeof line, "%c Inspect %-27s", i == sel ? '>' : ' ', p.saves[p.cur].name);
+                        else if (items[i] == Size)
                             snprintf(line, sizeof line, "%c Size %4u KB (Left/Right)     ", i == sel ? '>' : ' ',
                                      (unsigned)(dev.size / 1024));
                         else
@@ -370,7 +375,11 @@ namespace Ui
                         break;
                     if ((pressed(Button::A) || pressed(Button::START)) && items[sel] != Size)
                     {
-                        if (items[sel] == Check)
+                        if (items[sel] == Inspect)
+                            inspectSave(dev, p.saves[p.cur]);
+                        else if (items[sel] == Diagnose)
+                            runDiagnose(dev);
+                        else if (items[sel] == Check)
                             runCheck(dev);
                         else if (items[sel] == Format)
                             runFormat(dev);

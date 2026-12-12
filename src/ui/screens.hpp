@@ -40,4 +40,21 @@ namespace Ui
      * @param dev The device.
      */
     void runDuplicateCleanup(Device &dev);
+
+    /**
+     * @brief Show how a save is stored: the BIOS read result, and for each entry with its name its block
+     *        chain, what breaks it and which other save shares its blocks. Read-only.
+     * @param dev  The device.
+     * @param save The save, as the device lists it.
+     */
+    void inspectSave(Device &dev, const SaveInfo &save);
+
+    /**
+     * @brief Check every save on a device and list the corrupted ones. Read-only.
+     *
+     * Per entry: the BIOS read result, the raw block chain state, duplicate names; plus whether the blocks
+     * the BIOS counts as used match the saves it lists. A opens inspectSave() on the selected entry.
+     * @param dev The device.
+     */
+    void runDiagnose(Device &dev);
 }

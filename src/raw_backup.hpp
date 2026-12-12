@@ -49,6 +49,12 @@ struct RawEntry
     bool chainOk;        ///< Block list well formed and exactly as long as the size needs.
     bool overwritten;    ///< Shares a block with a newer save of another name, which reused it: part of the data is lost.
     bool sharesSameName; ///< Shares a block with another entry of the same name (usually an identical copy).
+    uint16_t needed;        ///< Blocks its size needs.
+    uint16_t badLink;       ///< When the chain is broken: the list value that broke it, 0 when only the length is wrong.
+    const char *chainError; ///< When the chain is broken: why, e.g. "link to a save"; nullptr otherwise.
+    char sharedWith[12];    ///< First save of another name that shares blocks with it; "" for none.
+    uint32_t sharedDate;    ///< That save's date.
+    uint16_t sharedBlocks;  ///< Blocks shared with that save.
 
     /** @brief Whether the entry's data can be trusted.
      *  @return True when the chain is complete and no block was reused. */
@@ -96,6 +102,8 @@ public:
 private:
     RawMemory &mem;
     uint32_t total, bs;
+    const char *error; ///< Why the last walk() failed.
+    uint32_t link;     ///< The list value that made it fail.
 
     /// Whether a block is the first block of a live save.
     bool live(uint32_t block);

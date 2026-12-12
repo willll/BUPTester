@@ -52,6 +52,8 @@ bool RawBackup::walk(uint32_t start, uint32_t size, uint32_t &n, uint32_t &dataS
     n = 0;
     chain[n++] = (uint16_t)start;
     bool ok = true;
+    error = nullptr;
+    link = 0;
     uint32_t i = 30; // after the directory entry
     while (true)
     {
@@ -59,16 +61,29 @@ bool RawBackup::walk(uint32_t start, uint32_t size, uint32_t &n, uint32_t &dataS
         v |= streamByte(n, i + 1, ok);
         i += 2;
         if (!ok)
+        {
+            error = "list runs past its blocks";
             return false;
+        }
         if (v == 0)
             break;
-        if (v < 2 || v >= total || v == start || testBit(inChain, v) || live(v) || n >= MaxBlocks)
+        error = v < 2 || v >= total                   ? "link out of range"
+                : v == start || testBit(inChain, v) ? "link repeated"
+                : live(v)                             ? "link to a save"
+                : n >= MaxBlocks                      ? "too many links"
+                                                      : nullptr;
+        if (error)
+        {
+            link = v;
             return false;
+        }
         chain[n++] = (uint16_t)v;
         setBit(inChain, v);
     }
     dataStart = i;
-    return size <= total * bs && n == (size + 30 + bs - 7) / (bs - 6); // n blocks hold n * (bs - 6) - 30 bytes
+    if (size > total * bs || n != (size + 30 + bs - 7) / (bs - 6)) // n blocks hold n * (bs - 6) - 30 bytes
+        error = "length wrong for size";
+    return !error;
 }
 
 int RawBackup::find(const char *name, RawEntry *out, int max)
@@ -98,6 +113,9 @@ int RawBackup::find(const char *name, RawEntry *out, int max)
         uint32_t n, dataStart;
         e.chainOk = walk(b, e.info.size, n, dataStart);
         e.info.blocks = (uint16_t)n;
+        e.needed = (uint16_t)(e.info.size > total * bs ? 0xFFFF : (e.info.size + 30 + bs - 7) / (bs - 6));
+        e.chainError = error;
+        e.badLink = (uint16_t)link;
 
         // which other live saves use the same blocks
         memset(candidate, 0, sizeof candidate);
@@ -111,12 +129,19 @@ int RawBackup::find(const char *name, RawEntry *out, int max)
             bool sameName = strcmp(other, name) == 0, newer = read32(s * bs + 26) > e.info.date;
             uint32_t m;
             walk(s, read32(s * bs + 30), m, dataStart);
+            uint32_t shared = 0;
             for (uint32_t k = 0; k < m; k++)
-                if (testBit(candidate, chain[k]))
-                {
-                    e.sharesSameName |= sameName;
-                    e.overwritten |= !sameName && newer; // the block belongs to the save written last
-                }
+                shared += testBit(candidate, chain[k]);
+            if (!shared)
+                continue;
+            e.sharesSameName |= sameName;
+            e.overwritten |= !sameName && newer; // the block belongs to the save written last
+            if (!sameName && !e.sharedWith[0])
+            {
+                memcpy(e.sharedWith, other, sizeof other);
+                e.sharedDate = read32(s * bs + 26);
+                e.sharedBlocks = (uint16_t)shared;
+            }
         }
     }
     return found;

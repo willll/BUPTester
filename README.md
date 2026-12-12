@@ -120,6 +120,13 @@ Copy what you can to the other device before cleaning up.
 
 - **Check memory** runs the destructive memory test, then formats the device and reserves its bad blocks (see below).
 - **Format** erases all saves but **keeps the `BAD_BLK` placeholders**: it reads them before formatting and recreates them on the same blocks.
+- **Diagnose saves** checks every save on the device and lists them, problems in red. It changes nothing. For each entry it shows:
+  - the BIOS read result (`ok`, `err 8`, `-` for a duplicate the BIOS can't address);
+  - the state of its block chain read directly from the memory (`intact`, `shared`, `reused`, `broken`; see the table above);
+  - `dup` for later entries of a name.
+
+  The BIOS can read a save as `ok` whose block list is broken, so the chain state matters too. The second line compares the blocks the BIOS counts as used with the blocks of the saves it lists; when they differ, some saves' blocks look free to the BIOS and a new save could overwrite them. A on a line opens Inspect for that save.
+- **Inspect** *save* (first item, for the save under the cursor) shows the BIOS read result and, for each entry with that name, its block chain: how many blocks its size needs and how many were found, what breaks the chain, and which other save shares its blocks. It changes nothing.
 - **Clean up duplicates** resolves saves listed more than once (see above). Not shown for flash cartridges.
 - **Device details** is the same page as X.
 - **Size** appears only for a cartridge with an unknown ID: choose its size with Left/Right before checking it.
